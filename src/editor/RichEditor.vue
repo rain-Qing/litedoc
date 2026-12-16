@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
@@ -15,6 +15,7 @@ import { Video } from '../core/extensions/video'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { exportDocument, importDocument } from '../core/documentFile'
 import { pickOpenFile, saveDocumentFile } from '../io/fileAccess'
+import { AUTOSAVE_KEY, clearDraft, loadDraft, saveDraft } from '../io/draftStore'
 
 const pool = new AssetPool()
 const shellRef = ref<HTMLElement | null>(null)
@@ -29,6 +30,10 @@ const dirty = ref(false)
 let fileHandle: FileSystemFileHandle | null = null
 /** 程序性替换内容时不标记“未保存” */
 let applying = false
+
+/* ---------------- 草稿自动保存状态 ---------------- */
+const DRAFT_DEBOUNCE_MS = 1500
+let draftTimer: number | null = null
 
 const editor = useEditor({
   content: `
@@ -51,7 +56,9 @@ const editor = useEditor({
     Video,
   ],
   onUpdate: () => {
-    if (!applying) dirty.value = true
+    if (applying) return
+    dirty.value = true
+    scheduleDraftSave()
   },
 })
 
@@ -66,6 +73,74 @@ function confirmDiscard(): boolean {
   return window.confirm('当前文档有未保存的修改，继续将丢失这些修改。确定继续？')
 }
 
+function cancelDraftTimer() {
+  if (draftTimer !== null) {
+    clearTimeout(draftTimer)
+    draftTimer = null
+  }
+}
+
+function scheduleDraftSave() {
+  cancelDraftTimer()
+  draftTimer = window.setTimeout(() => {
+    draftTimer = null
+    void persistDraft()
+  }, DRAFT_DEBOUNCE_MS)
+}
+
+/** 把当前文档快照写入 IndexedDB（失败不影响编辑） */
+async function persistDraft() {
+  try {
+    const html = buildDocumentHtml()
+    await saveDraft({
+      id: AUTOSAVE_KEY,
+      html,
+      title: docTitle.value,
+      fileName: fileName.value,
+      updatedAt: Date.now(),
+    })
+  } catch (err) {
+    console.warn('[LiteDoc] 草稿保存失败（已忽略）：', err)
+  }
+}
+
+/** 清掉已落盘的草稿 */
+async function discardPersistedDraft() {
+  cancelDraftTimer()
+  try {
+    await clearDraft()
+  } catch {
+    /* 忽略 */
+  }
+}
+
+/** 启动时检查是否有上次未落盘的草稿，提示恢复 */
+async function tryRestoreDraft() {
+  try {
+    const draft = await loadDraft()
+    if (!draft?.html) return
+    const label = draft.title?.trim() || '未命名文档'
+    const when = new Date(draft.updatedAt).toLocaleString()
+    const ok = window.confirm(`发现 ${when} 的未保存草稿《${label}》，是否恢复？`)
+    if (!ok) {
+      await clearDraft()
+      return
+    }
+    const ed = editor.value
+    if (!ed) return
+    pool.dispose()
+    const imported = await importDocument(draft.html, pool)
+    applying = true
+    ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
+    docTitle.value = draft.title || imported.title || '未命名文档'
+    fileName.value = draft.fileName || '未命名文档.html'
+    applying = false
+    dirty.value = true
+  } catch (err) {
+    console.warn('[LiteDoc] 恢复草稿失败：', err)
+  }
+}
+
 function newDocument() {
   if (!confirmDiscard()) return
   const ed = editor.value
@@ -73,11 +148,12 @@ function newDocument() {
   pool.dispose()
   applying = true
   ed.commands.setContent('<h1>未命名文档</h1><p></p>', { emitUpdate: false })
-  applying = false
   docTitle.value = '未命名文档'
   fileName.value = '未命名文档.html'
+  applying = false
   fileHandle = null
   dirty.value = false
+  void discardPersistedDraft()
 }
 
 async function openFromFile(file: File, handle: FileSystemFileHandle | null) {
@@ -88,11 +164,12 @@ async function openFromFile(file: File, handle: FileSystemFileHandle | null) {
     const imported = await importDocument(text, pool)
     applying = true
     editor.value?.commands.setContent(imported.bodyHtml, { emitUpdate: false })
-    applying = false
     docTitle.value = imported.title || baseName(file.name) || '未命名文档'
     fileName.value = file.name
+    applying = false
     fileHandle = handle
     dirty.value = false
+    void discardPersistedDraft()
   } catch (err) {
     console.error('[LiteDoc] 打开失败：', err)
     window.alert('打开失败：文件无法解析为 HTML 文档。')
@@ -129,6 +206,7 @@ async function saveDocument(forceDialog = false): Promise<boolean> {
     fileHandle = res.handle
     fileName.value = res.filename
     dirty.value = false
+    void discardPersistedDraft()
     return true
   } catch (err) {
     console.error('[LiteDoc] 保存失败：', err)
@@ -240,22 +318,48 @@ function onDragOverCapture(e: DragEvent) {
   if (types && Array.from(types).includes('Files')) e.preventDefault()
 }
 
+watch(
+  docTitle,
+  () => {
+    if (applying) return
+    dirty.value = true
+    scheduleDraftSave()
+  },
+  { flush: 'sync' },
+)
+
+function onPageHide() {
+  if (draftTimer !== null) {
+    cancelDraftTimer()
+    void persistDraft()
+  }
+}
+
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('pagehide', onPageHide)
   const el = shellRef.value
-  if (!el) return
-  el.addEventListener('paste', onPasteCapture, true)
-  el.addEventListener('drop', onDropCapture, true)
-  el.addEventListener('dragover', onDragOverCapture, true)
+  if (el) {
+    el.addEventListener('paste', onPasteCapture, true)
+    el.addEventListener('drop', onDropCapture, true)
+    el.addEventListener('dragover', onDragOverCapture, true)
+  }
+  void tryRestoreDraft()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('pagehide', onPageHide)
   const el = shellRef.value
   if (el) {
     el.removeEventListener('paste', onPasteCapture, true)
     el.removeEventListener('drop', onDropCapture, true)
     el.removeEventListener('dragover', onDragOverCapture, true)
+  }
+  // 还有待写入的草稿：尽量在编辑器销毁前落盘
+  if (draftTimer !== null) {
+    cancelDraftTimer()
+    void persistDraft()
   }
   editor.value?.destroy()
   pool.dispose()
