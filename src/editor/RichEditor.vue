@@ -17,6 +17,7 @@ import { exportDocument, importDocument, materializeAssets } from '../core/docum
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
 import { AUTOSAVE_KEY, clearDraft, loadDraft, saveDraft } from '../io/draftStore'
 import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
+import { getDesktopBridge } from '../platform/bridge'
 import { DOMSerializer } from '@tiptap/pm/model'
 
 const pool = new AssetPool()
@@ -30,6 +31,8 @@ const docTitle = ref('未命名文档')
 const fileName = ref('未命名文档.html')
 const dirty = ref(false)
 let fileHandle: FileSystemFileHandle | null = null
+/** Electron 桌面版：当前文件的真实路径（用于原地保存），网页版恒为 null */
+let desktopPath: string | null = null
 /** 程序性替换内容时不标记“未保存” */
 let applying = false
 
@@ -57,6 +60,28 @@ const editor = useEditor({
     Audio,
     Video,
   ],
+  editorProps: {
+    handleClick(_view, _pos, event) {
+      const target = event.target as HTMLElement | null
+      const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null
+      if (!anchor) return false
+      const href = anchor.getAttribute('href') ?? ''
+      const isHttp = /^https?:\/\//i.test(href)
+      const isMailto = /^mailto:/i.test(href)
+      if (!isHttp && !isMailto) return false
+      event.preventDefault()
+      const url = (anchor as HTMLAnchorElement).href || href
+      const desktop = getDesktopBridge()
+      if (desktop) {
+        desktop.openLink(url)
+      } else if (isHttp) {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      } else {
+        window.location.href = url
+      }
+      return true
+    },
+  },
   onUpdate: () => {
     if (applying) return
     dirty.value = true
@@ -154,11 +179,12 @@ function newDocument() {
   fileName.value = '未命名文档.html'
   applying = false
   fileHandle = null
+  desktopPath = null
   dirty.value = false
   void discardPersistedDraft()
 }
 
-async function openFromFile(file: File, handle: FileSystemFileHandle | null) {
+async function openFromFile(file: File, handle: FileSystemFileHandle | null, dPath: string | null = null) {
   if (!confirmDiscard()) return
   try {
     const text = await file.text()
@@ -170,6 +196,7 @@ async function openFromFile(file: File, handle: FileSystemFileHandle | null) {
     fileName.value = file.name
     applying = false
     fileHandle = handle
+    desktopPath = dPath
     dirty.value = false
     void discardPersistedDraft()
   } catch (err) {
@@ -192,7 +219,7 @@ function imageBaseName(src: string): string {
 }
 
 /** 导入 Markdown：extraFiles 为同批拖入的配图（按文件名解析相对路径） */
-async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = []) {
+async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = [], dPath: string | null = null) {
   if (!confirmDiscard()) return
   try {
     const mdText = await mdFile.text()
@@ -216,6 +243,7 @@ async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = []) {
     fileName.value = ensureHtmlName(title)
     applying = false
     fileHandle = null
+    desktopPath = dPath
     dirty.value = true
     void discardPersistedDraft()
   } catch (err) {
@@ -225,10 +253,15 @@ async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = []) {
 }
 
 /** 导出当前文档为 Markdown（图片/音视频以 data URI 内嵌，便于单文件交换） */
-function exportMarkdownFile() {
+async function exportMarkdownFile(): Promise<void> {
   try {
     const md = htmlToMarkdown(editor.value?.getHTML() ?? '', pool)
     const name = ensureHtmlName(fileName.value).replace(/\.html?$/i, '.md')
+    const desktop = getDesktopBridge()
+    if (desktop) {
+      await desktop.saveFile({ suggestedName: name, content: md, forceDialog: true, kind: 'md' })
+      return
+    }
     downloadFile(md, name, 'text/markdown;charset=utf-8')
   } catch (err) {
     console.error('[LiteDoc] 导出 Markdown 失败：', err)
@@ -238,6 +271,18 @@ function exportMarkdownFile() {
 
 async function openDocument() {
   try {
+    const desktop = getDesktopBridge()
+    if (desktop) {
+      const res = await desktop.openDocument()
+      if (!res) return
+      const file = new File([res.content], res.name)
+      if (isMarkdownFile(file)) {
+        await importMarkdownFromFiles(file, [], res.path)
+      } else {
+        await openFromFile(file, null, res.path)
+      }
+      return
+    }
     const picked = await pickOpenFile()
     if (!picked) return
     if (isMarkdownFile(picked.file)) {
@@ -261,11 +306,26 @@ function buildDocumentHtml(): string {
 async function saveDocument(forceDialog = false): Promise<boolean> {
   try {
     const content = buildDocumentHtml()
-    const res = await saveDocumentFile(content, {
-      suggestedName: fileName.value,
-      handle: fileHandle,
-      forceDialog,
-    })
+    const desktop = getDesktopBridge()
+    let res: { handle: FileSystemFileHandle | null; filename: string } | null = null
+    if (desktop) {
+      const saved = await desktop.saveFile({
+        suggestedName: fileName.value,
+        content,
+        path: forceDialog ? null : desktopPath,
+        forceDialog,
+        kind: 'html',
+      })
+      if (!saved) return false
+      desktopPath = saved.path
+      res = { handle: null, filename: saved.name }
+    } else {
+      res = await saveDocumentFile(content, {
+        suggestedName: fileName.value,
+        handle: fileHandle,
+        forceDialog,
+      })
+    }
     if (!res) return false
     fileHandle = res.handle
     fileName.value = res.filename

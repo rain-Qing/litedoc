@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>轻文档 · 服务管理</title>
+    <style>
+      :root {
+        --bg: #f4f6fa;
+        --card: #ffffff;
+        --text: #1f2328;
+        --muted: #6b7280;
+        --line: #e5e7eb;
+        --accent: #2563eb;
+        --accent-soft: #eff6ff;
+        --green: #16a34a;
+        --red: #dc2626;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        padding: 18px 18px 14px;
+        user-select: none;
+      }
+      header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 14px; }
+      header h1 { margin: 0; font-size: 17px; font-weight: 650; }
+      header .ver { color: var(--muted); font-size: 12px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 16px;
+        margin-bottom: 12px;
+      }
+      .card h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+      .status-row { display: flex; align-items: center; gap: 10px; }
+      .dot { width: 10px; height: 10px; border-radius: 50%; background: #9ca3af; flex: none; }
+      .dot.on { background: var(--green); box-shadow: 0 0 0 4px rgba(22, 163, 74, .15); }
+      .status-text { font-size: 15px; font-weight: 600; }
+      .status-text.on { color: var(--green); }
+      .url-box { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
+      .url-link {
+        flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        background: var(--accent-soft); color: var(--accent); border: 1px solid #bfdbfe;
+        border-radius: 8px; padding: 7px 10px; font-size: 13px; cursor: pointer; text-align: left;
+        font-family: ui-monospace, Consolas, monospace; user-select: all;
+      }
+      .url-link:hover { background: #dbeafe; }
+      .lan { margin-top: 6px; color: var(--muted); font-size: 12px; word-break: break-all; }
+      .lan a { color: var(--accent); cursor: pointer; text-decoration: none; }
+      .error { margin-top: 8px; color: var(--red); font-size: 12px; }
+      .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+      .btn-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+      button {
+        font: inherit; cursor: pointer; border-radius: 8px; padding: 6px 14px;
+        border: 1px solid var(--line); background: #fff; color: var(--text);
+        transition: background .12s, border-color .12s;
+      }
+      button:hover { background: #f3f4f6; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      button.primary:hover { background: #1d4ed8; }
+      button.danger { color: var(--red); border-color: #fecaca; }
+      button.danger:hover { background: #fef2f2; }
+      button:disabled { opacity: .45; cursor: not-allowed; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+      .row + .row { border-top: 1px dashed var(--line); }
+      .row .label { font-size: 14px; }
+      .row .desc { color: var(--muted); font-size: 12px; }
+      .port-row { display: flex; gap: 8px; align-items: center; }
+      input[type="number"] {
+        width: 110px; font: inherit; padding: 6px 10px; border-radius: 8px;
+        border: 1px solid var(--line); outline: none; user-select: text;
+      }
+      input[type="number"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+      .switch { position: relative; width: 40px; height: 22px; flex: none; }
+      .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+      .slider { position: absolute; inset: 0; border-radius: 999px; background: #d1d5db; transition: background .15s; cursor: pointer; }
+      .slider::before {
+        content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px;
+        border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2);
+      }
+      .switch input:checked + .slider { background: var(--accent); }
+      .switch input:checked + .slider::before { transform: translateX(18px); }
+      footer { display: flex; gap: 8px; justify-content: space-between; margin-top: 4px; }
+      footer .left { display: flex; gap: 8px; }
+      .toast {
+        position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+        background: #1f2328; color: #fff; font-size: 12px; padding: 6px 14px; border-radius: 999px;
+        opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap;
+      }
+      .toast.show { opacity: .92; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>轻文档 LiteDoc</h1>
+      <span class="ver" id="ver"></span>
+      <span class="ver" style="margin-left:auto">服务管理</span>
+    </header>
+
+    <section class="card">
+      <h2>本地服务</h2>
+      <div class="status-row">
+        <span class="dot" id="dot"></span>
+        <span class="status-text" id="statusText">读取中…</span>
+      </div>
+      <div class="url-box" id="urlBox" hidden>
+        <button class="url-link" id="urlLink" title="用默认浏览器打开"></button>
+      </div>
+      <div class="lan" id="lan" hidden></div>
+      <div class="error" id="error" hidden></div>
+      <div class="hint" id="hint">服务默认关闭。开启后会托管 LiteDoc 网页版，可在浏览器或局域网访问；不影响本窗口的编辑功能。</div>
+      <div class="btn-row">
+        <button class="primary" id="btnStart">启动服务</button>
+        <button class="danger" id="btnStop" hidden>停止服务</button>
+        <button id="btnRestart" hidden>重启服务</button>
+        <button id="btnOpenBrowser" hidden>在浏览器打开</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>端口</h2>
+      <div class="port-row">
+        <input type="number" id="portInput" min="1024" max="65535" step="1" />
+        <button id="btnSavePort">保存端口</button>
+        <span class="hint" style="margin-top:0">1024–65535；冲突时自动递增</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>服务选项</h2>
+      <div class="row">
+        <div>
+          <div class="label">允许局域网访问</div>
+          <div class="desc">监听 0.0.0.0，同网络设备可通过本机 IP 打开（默认仅本机 127.0.0.1）</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="chkLan" /><span class="slider"></span></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>应用选项</h2>
+      <div class="row">
+        <div>
+          <div class="label">开机自启</div>
+          <div class="desc">登录 Windows 后自动打开轻文档</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="chkAutoLaunch" /><span class="slider"></span></label>
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">关闭窗口时最小化到托盘</div>
+          <div class="desc">关闭后程序仍在托盘运行，右键托盘图标可退出</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="chkTray" /><span class="slider"></span></label>
+      </div>
+    </section>
+
+    <footer>
+      <div class="left">
+        <button id="btnMain">打开编辑器</button>
+        <button id="btnData">数据目录</button>
+      </div>
+      <button class="danger" id="btnQuit">退出应用</button>
+    </footer>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+      const api = window.litedocPanel
+      const $ = (id) => document.getElementById(id)
+      let state = null
+
+      function toast(text) {
+        const el = $('toast')
+        el.textContent = text
+        el.classList.add('show')
+        clearTimeout(toast._t)
+        toast._t = setTimeout(() => el.classList.remove('show'), 1800)
+      }
+
+      function render(s) {
+        state = s
+        const { status, settings, lanUrls } = s
+        $('ver').textContent = 'v' + (s.version || '')
+        const running = status.running
+        $('dot').classList.toggle('on', running)
+        $('statusText').classList.toggle('on', running)
+        $('statusText').textContent = running ? '运行中 · 端口 ' + status.port : '已关闭'
+        $('urlBox').hidden = !running
+        if (running && status.url) {
+          $('urlLink').textContent = status.url
+          $('urlLink').title = '用默认浏览器打开 ' + status.url
+        }
+        const lan = $('lan')
+        if (running && lanUrls && lanUrls.length) {
+          lan.hidden = false
+          lan.innerHTML = '局域网访问：' + lanUrls.map((u) => '<a data-url="' + u + '">' + u + '</a>').join('　')
+          lan.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => api.openInBrowser(a.dataset.url)))
+        } else {
+          lan.hidden = true
+        }
+        $('error').hidden = !status.error
+        $('error').textContent = status.error ? '启动失败：' + status.error : ''
+        $('btnStart').hidden = running
+        $('btnStop').hidden = !running
+        $('btnRestart').hidden = !running
+        $('btnOpenBrowser').hidden = !running
+
+        const portInput = $('portInput')
+        if (document.activeElement !== portInput) portInput.value = String(settings.port)
+        $('chkLan').checked = !!settings.allowLan
+        $('chkAutoLaunch').checked = !!settings.autoLaunch
+        $('chkTray').checked = !!settings.closeToTray
+      }
+
+      async function refresh() {
+        render(await api.getState())
+      }
+
+      $('btnStart').addEventListener('click', async () => { await api.startService(); await refresh() })
+      $('btnStop').addEventListener('click', async () => { await api.stopService(); await refresh() })
+      $('btnRestart').addEventListener('click', async () => { await api.restartService(); await refresh() })
+      $('btnOpenBrowser').addEventListener('click', () => { if (state?.status?.url) api.openInBrowser(state.status.url) })
+      $('urlLink').addEventListener('click', () => { if (state?.status?.url) api.openInBrowser(state.status.url) })
+
+      $('btnSavePort').addEventListener('click', async () => {
+        const n = Number($('portInput').value)
+        if (!Number.isInteger(n) || n < 1024 || n > 65535) { toast('端口需为 1024–65535 的整数'); return }
+        await api.setPort(n)
+        await refresh()
+        toast('端口已保存为 ' + n)
+      })
+
+      $('chkLan').addEventListener('change', async (e) => { await api.setSettings({ allowLan: e.target.checked }); await refresh() })
+      $('chkAutoLaunch').addEventListener('change', async (e) => { await api.setSettings({ autoLaunch: e.target.checked }); await refresh() })
+      $('chkTray').addEventListener('change', async (e) => { await api.setSettings({ closeToTray: e.target.checked }); await refresh() })
+
+      $('btnMain').addEventListener('click', () => api.openMainWindow())
+      $('btnData').addEventListener('click', () => api.openDataDir())
+      $('btnQuit').addEventListener('click', () => api.quitApp())
+
+      api.onState((s) => render(s))
+      refresh()
+    </script>
+  </body>
+</html>

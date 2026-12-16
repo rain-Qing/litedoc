@@ -1,13 +1,22 @@
 {
   "name": "litedoc",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "description": "轻文档 LiteDoc：纯静态、所见即所得、单文件自包含的 Markdown 富文本编辑器（网页版 + Electron 桌面版）",
+  "author": "rain-Qing",
   "type": "module",
+  "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "serve": "node scripts/serve.mjs",
+    "test": "vitest run",
+    "icon": "node scripts/make-icon.mjs",
+    "electron:compile": "node scripts/build-electron.mjs",
+    "electron:dev": "node scripts/build-electron.mjs && electron .",
+    "electron:pack": "npm run build && npm run electron:compile && node scripts/build-desktop.mjs --dir",
+    "electron:build": "npm run build && npm run electron:compile && node scripts/build-desktop.mjs --win"
   },
   "dependencies": {
     "@tiptap/extension-character-count": "^3.35.2",
@@ -26,11 +35,49 @@
   "devDependencies": {
     "@types/markdown-it": "^14.2.0",
     "@vitejs/plugin-vue": "^6.1.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
     "typescript": "^6.0.3",
     "vite": "^8.4.4",
     "vitest": "^5.1.2",
     "vue-tsc": "^3.4.2"
+  },
+  "build": {
+    "appId": "com.rainqing.litedoc",
+    "productName": "轻文档 LiteDoc",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "build/tray-on.png",
+      "build/tray-off.png",
+      "!node_modules/**/*"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "轻文档 LiteDoc",
+      "artifactName": "LiteDoc-Setup-${version}.${ext}"
+    }
   }
 }

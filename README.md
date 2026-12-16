@@ -13,7 +13,12 @@
 
 ## 当前状态
 
-v0.0.1 开发中（MVP 已完成）：Vue 3 + Vite + TypeScript + TipTap 3。已完成编辑器工具栏（标题/文字样式/列表/引用/代码块/表格/链接/高亮）、资源池与单文件 HTML 序列化（图片/音频/视频内嵌 data URI）、媒体插入（按钮/粘贴/拖拽，图片自动压缩转 WebP、视频首帧封面）、单文件新建/打开/保存/另存为（File System Access API + 下载降级）与快捷键（Ctrl+S / Ctrl+Shift+S / Ctrl+O）、IndexedDB 草稿自动保存与恢复、Markdown 导入/导出（打开或拖入 `.md`、顶栏“导出MD”、复制含媒体内容自动内嵌）。下一步进入 v2 功能规划。
+v0.1.0：Vue 3 + Vite + TypeScript + TipTap 3，**两种形态共用同一份编辑器代码**：
+
+- **Electron 桌面版**：独立软件，双击即用；单实例（重复启动会提示已在运行）；关闭窗口默认最小化到托盘，托盘右键可退出；内置服务默认关闭，可随时在顶栏「服务」或托盘菜单开启，默认端口 43117（冲突自动递增，可自定义），开启后顶栏显示站点地址，点击用默认浏览器打开；文档里的外链在应用内浏览窗口打开（顶部有“用默认浏览器打开”按钮）；文件读写走系统原生对话框；支持开机自启。
+- **Web 极简服务版**：`npm run serve` 托管 `dist/`，用浏览器打开使用（默认 43117，冲突递增，`--port` 指定端口，`--lan` 允许局域网访问）。
+
+编辑器功能：工具栏（标题/文字样式/列表/引用/代码块/表格/链接/高亮/图片/音频/视频）、资源池与单文件 HTML 序列化（媒体内嵌 data URI）、粘贴/拖拽插入媒体（图片自动压缩 WebP、视频首帧封面）、新建/打开/保存/另存为与快捷键（Ctrl+S / Ctrl+Shift+S / Ctrl+O）、IndexedDB 草稿自动保存与恢复、Markdown 导入/导出（含复制时媒体内嵌）。
 
 ## 快速开始
 
@@ -21,14 +26,18 @@ v0.0.1 开发中（MVP 已完成）：Vue 3 + Vite + TypeScript + TipTap 3。已
 
 ```bash
 npm install
-npm run dev      # 开发服务，默认 http://localhost:5173
-npm run build    # 类型检查 + 生产构建，产物在 dist/
-npm run preview  # 预览构建产物
+npm run dev            # 开发服务，默认 http://localhost:5173
+npm run build          # 类型检查 + 生产构建，产物在 dist/
+npm test               # 单元测试
+npm run serve          # Web 极简服务版：托管 dist/，默认 http://127.0.0.1:43117/
+npm run electron:dev   # 桌面版开发运行（先编译 dist-electron 再启动 Electron）
+npm run electron:pack  # 桌面版免安装目录 → release/win-unpacked/
+npm run electron:build # 桌面版安装包 → release/LiteDoc-Setup-<version>.exe
 ```
 
 ## 技术栈
 
-Vue 3 · Vite · TypeScript · TipTap（ProseMirror）· markdown-it
+Vue 3 · Vite · TypeScript · TipTap（ProseMirror）· markdown-it · Electron（桌面版）· electron-builder
 
 ## 设计文档
 
