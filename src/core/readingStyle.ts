@@ -1,0 +1,34 @@
+/** 导出文档时内联的阅读样式（导出为单文件 HTML，不依赖外部资源） */
+export const READING_CSS = `
+:root{color-scheme:light dark;--ld-bg:#ffffff;--ld-text:#1f2328;--ld-muted:#6b7280;--ld-line:#e5e5e0;--ld-code-bg:#f2f2ef;--ld-quote:#d97706}
+@media (prefers-color-scheme:dark){:root{--ld-bg:#16181c;--ld-text:#e6e6e6;--ld-muted:#9ca3af;--ld-line:#30343b;--ld-code-bg:#23272e;--ld-quote:#f0a93b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:16px}
+.ld-doc{max-width:780px;margin:0 auto;padding:40px 20px 64px;word-wrap:break-word}
+.ld-doc h1{font-size:28px;margin:.6em 0 .4em}
+.ld-doc h2{font-size:22px;margin:.8em 0 .4em}
+.ld-doc h3{font-size:18px;margin:.8em 0 .4em}
+.ld-doc h4,.ld-doc h5,.ld-doc h6{font-size:16px;margin:.8em 0 .4em}
+.ld-doc p{margin:.5em 0}
+.ld-doc a{color:#2563eb}
+.ld-doc img{max-width:100%;height:auto;border-radius:4px}
+.ld-doc video{max-width:100%;height:auto;border-radius:6px;display:block;margin:.6em 0;background:#000}
+.ld-doc audio{width:100%;margin:.6em 0}
+.ld-doc blockquote{margin:.8em 0;padding:2px 14px;border-left:3px solid var(--ld-quote);color:var(--ld-muted)}
+.ld-doc code{background:var(--ld-code-bg);padding:1px 5px;border-radius:4px;font-size:.9em}
+.ld-doc pre{background:#1f2328;color:#e6e6e6;padding:12px 14px;border-radius:8px;overflow-x:auto}
+.ld-doc pre code{background:none;padding:0;color:inherit}
+.ld-doc mark{background:#ffe58a;color:#1f2328;padding:0 2px;border-radius:2px}
+.ld-doc hr{border:none;border-top:1px solid var(--ld-line);margin:1.2em 0}
+.ld-doc table{border-collapse:collapse;width:100%;margin:.8em 0}
+.ld-doc td,.ld-doc th{border:1px solid var(--ld-line);padding:6px 8px;vertical-align:top}
+.ld-doc th{background:rgba(127,127,127,.08);font-weight:600}
+.ld-doc ul[data-type="taskList"]{list-style:none;padding-left:0}
+.ld-doc ul[data-type="taskList"] li{display:flex;gap:6px;align-items:flex-start}
+.ld-doc ul[data-type="taskList"] li>label{flex:0 0 auto;margin-top:.35em}
+.ld-doc .ld-wave{text-decoration:underline wavy #e5484d;text-underline-offset:3px}
+.ld-doc .ld-blink{animation:ld-blink 1.2s steps(2,start) infinite}
+@keyframes ld-blink{to{visibility:hidden}}
+@media (prefers-reduced-motion:reduce){.ld-doc .ld-blink{animation:none}}
+@media print{body{background:#fff;color:#000}.ld-doc{max-width:none;padding:0}}
+`.trim()
