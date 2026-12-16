@@ -13,9 +13,11 @@ import { DocImage } from '../core/extensions/image'
 import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
-import { exportDocument, importDocument } from '../core/documentFile'
-import { pickOpenFile, saveDocumentFile } from '../io/fileAccess'
+import { exportDocument, importDocument, materializeAssets } from '../core/documentFile'
+import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
 import { AUTOSAVE_KEY, clearDraft, loadDraft, saveDraft } from '../io/draftStore'
+import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
+import { DOMSerializer } from '@tiptap/pm/model'
 
 const pool = new AssetPool()
 const shellRef = ref<HTMLElement | null>(null)
@@ -176,11 +178,73 @@ async function openFromFile(file: File, handle: FileSystemFileHandle | null) {
   }
 }
 
+function isMarkdownFile(f: File): boolean {
+  return /\.(md|markdown)$/i.test(f.name) || f.type === 'text/markdown'
+}
+
+function imageBaseName(src: string): string {
+  const raw = src.replace(/^.*[\\/]/, '').split(/[?#]/)[0] ?? ''
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+/** 导入 Markdown：extraFiles 为同批拖入的配图（按文件名解析相对路径） */
+async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = []) {
+  if (!confirmDiscard()) return
+  try {
+    const mdText = await mdFile.text()
+    const images = extraFiles.filter((f) => mediaKindOf(f) === 'image')
+    pool.dispose()
+    const html = await markdownToHtml(mdText, {
+      resolveImage: async (src) => {
+        const name = imageBaseName(src)
+        const f =
+          images.find((x) => x.name === name) ?? images.find((x) => x.name.toLowerCase() === name.toLowerCase())
+        if (!f) return null
+        const { blob } = await prepareImage(f)
+        const asset = await pool.addBlob(blob)
+        return asset.blobUrl
+      },
+    })
+    const title = baseName(mdFile.name) || '未命名文档'
+    applying = true
+    editor.value?.commands.setContent(html, { emitUpdate: false })
+    docTitle.value = title
+    fileName.value = ensureHtmlName(title)
+    applying = false
+    fileHandle = null
+    dirty.value = true
+    void discardPersistedDraft()
+  } catch (err) {
+    console.error('[LiteDoc] 导入 Markdown 失败：', err)
+    window.alert('导入 Markdown 失败。')
+  }
+}
+
+/** 导出当前文档为 Markdown（图片/音视频以 data URI 内嵌，便于单文件交换） */
+function exportMarkdownFile() {
+  try {
+    const md = htmlToMarkdown(editor.value?.getHTML() ?? '', pool)
+    const name = ensureHtmlName(fileName.value).replace(/\.html?$/i, '.md')
+    downloadFile(md, name, 'text/markdown;charset=utf-8')
+  } catch (err) {
+    console.error('[LiteDoc] 导出 Markdown 失败：', err)
+    window.alert('导出 Markdown 失败。')
+  }
+}
+
 async function openDocument() {
   try {
     const picked = await pickOpenFile()
     if (!picked) return
-    await openFromFile(picked.file, picked.handle)
+    if (isMarkdownFile(picked.file)) {
+      await importMarkdownFromFiles(picked.file, [])
+    } else {
+      await openFromFile(picked.file, picked.handle)
+    }
   } catch (err) {
     console.error('[LiteDoc] 打开失败：', err)
   }
@@ -306,11 +370,50 @@ function onDropCapture(e: DragEvent) {
     void openFromFile(html, null)
     return
   }
+  const mdFile = files.find(isMarkdownFile)
+  if (mdFile) {
+    e.preventDefault()
+    e.stopPropagation()
+    void importMarkdownFromFiles(
+      mdFile,
+      files.filter((f) => f !== mdFile),
+    )
+    return
+  }
   const media = files.filter((f) => mediaKindOf(f) !== null)
   if (!media.length) return
   e.preventDefault()
   e.stopPropagation()
   void insertFiles(media)
+}
+
+/** 复制到系统剪贴板：把选区里的 blob: 媒体引用还原成 data URI，粘到别处图片不丢 */
+function onCopyCapture(e: ClipboardEvent) {
+  const ed = editor.value
+  if (!ed || !e.clipboardData) return
+  const { from, to, empty } = ed.state.selection
+  if (empty) return
+  let hasAsset = false
+  ed.state.doc.nodesBetween(from, to, (node) => {
+    if (hasAsset) return false
+    const src = typeof node.attrs.src === 'string' ? node.attrs.src : ''
+    const poster = typeof node.attrs.poster === 'string' ? node.attrs.poster : ''
+    if (src.startsWith('blob:') || poster.startsWith('blob:')) hasAsset = true
+    return true
+  })
+  if (!hasAsset) return
+  try {
+    const slice = ed.state.doc.slice(from, to)
+    const container = document.createElement('div')
+    container.appendChild(DOMSerializer.fromSchema(ed.schema).serializeFragment(slice.content))
+    const html = materializeAssets(container.innerHTML, pool)
+    e.preventDefault()
+    e.stopPropagation()
+    e.clipboardData.setData('text/html', html)
+    e.clipboardData.setData('text/plain', ed.state.doc.textBetween(from, to, '\n'))
+  } catch (err) {
+    console.warn('[LiteDoc] 复制时还原资源失败，退回默认复制：', err)
+  }
 }
 
 function onDragOverCapture(e: DragEvent) {
@@ -343,6 +446,7 @@ onMounted(() => {
     el.addEventListener('paste', onPasteCapture, true)
     el.addEventListener('drop', onDropCapture, true)
     el.addEventListener('dragover', onDragOverCapture, true)
+    el.addEventListener('copy', onCopyCapture, true)
   }
   void tryRestoreDraft()
 })
@@ -355,6 +459,7 @@ onBeforeUnmount(() => {
     el.removeEventListener('paste', onPasteCapture, true)
     el.removeEventListener('drop', onDropCapture, true)
     el.removeEventListener('dragover', onDragOverCapture, true)
+    el.removeEventListener('copy', onCopyCapture, true)
   }
   // 还有待写入的草稿：尽量在编辑器销毁前落盘
   if (draftTimer !== null) {
@@ -373,6 +478,7 @@ defineExpose({
   openDocument,
   saveDocument,
   saveDocumentAs,
+  exportMarkdownFile,
 })
 </script>
 

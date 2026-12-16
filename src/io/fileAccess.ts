@@ -44,6 +44,10 @@ const HTML_TYPES: FilePickerAcceptType[] = [
   { description: 'HTML 文档', accept: { 'text/html': ['.html', '.htm'] } },
 ]
 
+const OPEN_TYPES: FilePickerAcceptType[] = [
+  { description: 'HTML 或 Markdown 文档', accept: { 'text/html': ['.html', '.htm'], 'text/markdown': ['.md', '.markdown'] } },
+]
+
 function pickerWindow(): FilePickerWindow {
   return window as FilePickerWindow
 }
@@ -68,7 +72,7 @@ export async function pickOpenFile(): Promise<PickedFile | null> {
   const w = pickerWindow()
   if (typeof w.showOpenFilePicker === 'function') {
     try {
-      const handles = await w.showOpenFilePicker({ multiple: false, types: HTML_TYPES })
+      const handles = await w.showOpenFilePicker({ multiple: false, types: OPEN_TYPES })
       const handle = handles[0]
       if (!handle) return null
       return { file: await handle.getFile(), handle }
@@ -84,7 +88,7 @@ function pickOpenFileFallback(): Promise<PickedFile | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = '.html,.htm,text/html'
+    input.accept = '.html,.htm,.md,.markdown,text/html,text/markdown'
     input.style.display = 'none'
     const done = (value: PickedFile | null) => {
       input.remove()
@@ -100,18 +104,23 @@ function pickOpenFileFallback(): Promise<PickedFile | null> {
   })
 }
 
-/** 以浏览器下载方式保存（不支持 File System Access API 或写入失败时的兜底） */
-export function downloadHtml(content: string, filename: string): void {
-  const blob = new Blob([content], { type: 'text/html;charset=utf-8' })
+/** 以浏览器下载方式导出任意文本文件 */
+export function downloadFile(content: string, filename: string, mime: string): void {
+  const blob = new Blob([content], { type: mime })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = ensureHtmlName(filename)
+  a.download = filename
   a.style.display = 'none'
   document.body.appendChild(a)
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** 以浏览器下载方式保存 HTML（不支持 File System Access API 或写入失败时的兜底） */
+export function downloadHtml(content: string, filename: string): void {
+  downloadFile(content, ensureHtmlName(filename), 'text/html;charset=utf-8')
 }
 
 /**

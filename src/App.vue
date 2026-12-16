@@ -26,6 +26,7 @@ function onTitleInput(e: Event) {
     <button title="打开本地 .html 文档 (Ctrl+O)" @click="editorRef?.openDocument()">打开</button>
     <button title="保存到原文件 (Ctrl+S)" @click="editorRef?.saveDocument()">保存</button>
     <button title="另存为新文件 (Ctrl+Shift+S)" @click="editorRef?.saveDocumentAs()">另存为</button>
+    <button title="导出为 Markdown（图片/音视频以 data URI 内嵌）" @click="editorRef?.exportMarkdownFile()">导出MD</button>
   </header>
   <main class="page">
     <RichEditor ref="editorRef" />

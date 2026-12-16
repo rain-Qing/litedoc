@@ -45,14 +45,8 @@ function serializeBlocks(root: ParentNode): string {
   return parts.join('\n')
 }
 
-/**
- * 把 HTML 中的 blob: 引用还原为 data: URI（外部 http(s) 链接原样保留），
- * 并按顶层块换行输出，方便文本 diff。
- */
-export function inlineAssets(html: string, pool: AssetPool): string {
-  const tpl = document.createElement('template')
-  tpl.innerHTML = html
-  for (const el of Array.from(tpl.content.querySelectorAll(ASSET_SELECTOR))) {
+function replaceAssetAttrs(root: ParentNode, pool: AssetPool): void {
+  for (const el of Array.from(root.querySelectorAll(ASSET_SELECTOR))) {
     for (const attr of MEDIA_ATTRS) {
       const value = el.getAttribute(attr)
       if (!value) continue
@@ -60,6 +54,27 @@ export function inlineAssets(html: string, pool: AssetPool): string {
       if (dataUri) el.setAttribute(attr, dataUri)
     }
   }
+}
+
+/**
+ * 把 HTML 中的 blob: 引用还原为 data: URI（外部 http(s) 链接原样保留），
+ * 不改变结构，用于复制到剪贴板等场景。
+ */
+export function materializeAssets(html: string, pool: AssetPool): string {
+  const tpl = document.createElement('template')
+  tpl.innerHTML = html
+  replaceAssetAttrs(tpl.content, pool)
+  return tpl.innerHTML
+}
+
+/**
+ * 把 HTML 中的 blob: 引用还原为 data: URI（外部 http(s) 链接原样保留），
+ * 并按顶层块换行输出，方便文本 diff。
+ */
+export function inlineAssets(html: string, pool: AssetPool): string {
+  const tpl = document.createElement('template')
+  tpl.innerHTML = html
+  replaceAssetAttrs(tpl.content, pool)
   return serializeBlocks(tpl.content)
 }
 
