@@ -13,12 +13,22 @@ import { DocImage } from '../core/extensions/image'
 import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
+import { exportDocument, importDocument } from '../core/documentFile'
+import { pickOpenFile, saveDocumentFile } from '../io/fileAccess'
 
 const pool = new AssetPool()
 const shellRef = ref<HTMLElement | null>(null)
 const imageInput = ref<HTMLInputElement | null>(null)
 const audioInput = ref<HTMLInputElement | null>(null)
 const videoInput = ref<HTMLInputElement | null>(null)
+
+/** 文档状态 */
+const docTitle = ref('未命名文档')
+const fileName = ref('未命名文档.html')
+const dirty = ref(false)
+let fileHandle: FileSystemFileHandle | null = null
+/** 程序性替换内容时不标记“未保存” */
+let applying = false
 
 const editor = useEditor({
   content: `
@@ -40,12 +50,110 @@ const editor = useEditor({
     Audio,
     Video,
   ],
+  onUpdate: () => {
+    if (!applying) dirty.value = true
+  },
 })
 
-onBeforeUnmount(() => {
-  editor.value?.destroy()
+/* ---------------- 文档文件操作 ---------------- */
+
+function baseName(name: string): string {
+  return name.replace(/\.[^.]+$/, '')
+}
+
+function confirmDiscard(): boolean {
+  if (!dirty.value) return true
+  return window.confirm('当前文档有未保存的修改，继续将丢失这些修改。确定继续？')
+}
+
+function newDocument() {
+  if (!confirmDiscard()) return
+  const ed = editor.value
+  if (!ed) return
   pool.dispose()
-})
+  applying = true
+  ed.commands.setContent('<h1>未命名文档</h1><p></p>', { emitUpdate: false })
+  applying = false
+  docTitle.value = '未命名文档'
+  fileName.value = '未命名文档.html'
+  fileHandle = null
+  dirty.value = false
+}
+
+async function openFromFile(file: File, handle: FileSystemFileHandle | null) {
+  if (!confirmDiscard()) return
+  try {
+    const text = await file.text()
+    pool.dispose()
+    const imported = await importDocument(text, pool)
+    applying = true
+    editor.value?.commands.setContent(imported.bodyHtml, { emitUpdate: false })
+    applying = false
+    docTitle.value = imported.title || baseName(file.name) || '未命名文档'
+    fileName.value = file.name
+    fileHandle = handle
+    dirty.value = false
+  } catch (err) {
+    console.error('[LiteDoc] 打开失败：', err)
+    window.alert('打开失败：文件无法解析为 HTML 文档。')
+  }
+}
+
+async function openDocument() {
+  try {
+    const picked = await pickOpenFile()
+    if (!picked) return
+    await openFromFile(picked.file, picked.handle)
+  } catch (err) {
+    console.error('[LiteDoc] 打开失败：', err)
+  }
+}
+
+function buildDocumentHtml(): string {
+  return exportDocument({
+    title: docTitle.value.trim() || '未命名文档',
+    bodyHtml: editor.value?.getHTML() ?? '',
+    pool,
+  })
+}
+
+async function saveDocument(forceDialog = false): Promise<boolean> {
+  try {
+    const content = buildDocumentHtml()
+    const res = await saveDocumentFile(content, {
+      suggestedName: fileName.value,
+      handle: fileHandle,
+      forceDialog,
+    })
+    if (!res) return false
+    fileHandle = res.handle
+    fileName.value = res.filename
+    dirty.value = false
+    return true
+  } catch (err) {
+    console.error('[LiteDoc] 保存失败：', err)
+    window.alert('保存失败，请重试或使用“另存为”。')
+    return false
+  }
+}
+
+function saveDocumentAs(): Promise<boolean> {
+  return saveDocument(true)
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+  const key = e.key.toLowerCase()
+  if (key === 's') {
+    e.preventDefault()
+    void (e.shiftKey ? saveDocumentAs() : saveDocument())
+  } else if (key === 'o' && !e.shiftKey) {
+    e.preventDefault()
+    void openDocument()
+  }
+}
+
+/* ---------------- 编辑器工具栏 ---------------- */
 
 function setLink() {
   const prev = editor.value?.getAttributes('link').href ?? ''
@@ -58,9 +166,7 @@ function setLink() {
   editor.value?.chain().focus().extendMarkRange('link').setLink({ href: url }).run()
 }
 
-function baseName(name: string): string {
-  return name.replace(/\.[^.]+$/, '')
-}
+/* ---------------- 媒体插入 ---------------- */
 
 /** 依次把文件处理并插入文档：blob 进资源池，文档里只放短引用 */
 async function insertFiles(files: File[]) {
@@ -99,6 +205,10 @@ function onFilePicked(e: Event) {
   if (files.length) void insertFiles(files)
 }
 
+function isHtmlFile(f: File): boolean {
+  return /\.html?$/i.test(f.name) || f.type === 'text/html'
+}
+
 function onPasteCapture(e: ClipboardEvent) {
   const files = e.clipboardData ? Array.from(e.clipboardData.files) : []
   const media = files.filter((f) => mediaKindOf(f) !== null)
@@ -110,6 +220,14 @@ function onPasteCapture(e: ClipboardEvent) {
 
 function onDropCapture(e: DragEvent) {
   const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : []
+  if (!files.length) return
+  const html = files.find(isHtmlFile)
+  if (html) {
+    e.preventDefault()
+    e.stopPropagation()
+    void openFromFile(html, null)
+    return
+  }
   const media = files.filter((f) => mediaKindOf(f) !== null)
   if (!media.length) return
   e.preventDefault()
@@ -123,6 +241,7 @@ function onDragOverCapture(e: DragEvent) {
 }
 
 onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
   const el = shellRef.value
   if (!el) return
   el.addEventListener('paste', onPasteCapture, true)
@@ -131,11 +250,25 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
   const el = shellRef.value
-  if (!el) return
-  el.removeEventListener('paste', onPasteCapture, true)
-  el.removeEventListener('drop', onDropCapture, true)
-  el.removeEventListener('dragover', onDragOverCapture, true)
+  if (el) {
+    el.removeEventListener('paste', onPasteCapture, true)
+    el.removeEventListener('drop', onDropCapture, true)
+    el.removeEventListener('dragover', onDragOverCapture, true)
+  }
+  editor.value?.destroy()
+  pool.dispose()
+})
+
+defineExpose({
+  docTitle,
+  fileName,
+  dirty,
+  newDocument,
+  openDocument,
+  saveDocument,
+  saveDocumentAs,
 })
 </script>
 
