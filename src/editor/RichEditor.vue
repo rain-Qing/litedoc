@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
@@ -8,11 +8,22 @@ import CharacterCount from '@tiptap/extension-character-count'
 import { TableKit } from '@tiptap/extension-table'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
+import { AssetPool } from '../core/assetPool'
+import { DocImage } from '../core/extensions/image'
+import { Audio } from '../core/extensions/audio'
+import { Video } from '../core/extensions/video'
+import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
+
+const pool = new AssetPool()
+const shellRef = ref<HTMLElement | null>(null)
+const imageInput = ref<HTMLInputElement | null>(null)
+const audioInput = ref<HTMLInputElement | null>(null)
+const videoInput = ref<HTMLInputElement | null>(null)
 
 const editor = useEditor({
   content: `
     <h1>未命名文档</h1>
-    <p>直接开始写作。输入 <code># </code> 创建标题、<code>**加粗**</code>、<code>- </code> 列表，或选中文字使用上方工具栏。</p>
+    <p>直接开始写作。输入 <code># </code> 创建标题、<code>**加粗**</code>、<code>- </code> 列表，或选中文字使用上方工具栏。图片支持粘贴或拖入，音视频用工具栏按钮插入。</p>
     <p><mark>高亮</mark>、<u>下划线</u>、<s>删除线</s> 都已可用。</p>
   `,
   extensions: [
@@ -25,10 +36,16 @@ const editor = useEditor({
     TableKit.configure({ table: { resizable: true } }),
     TaskList,
     TaskItem.configure({ nested: true }),
+    DocImage,
+    Audio,
+    Video,
   ],
 })
 
-onBeforeUnmount(() => editor.value?.destroy())
+onBeforeUnmount(() => {
+  editor.value?.destroy()
+  pool.dispose()
+})
 
 function setLink() {
   const prev = editor.value?.getAttributes('link').href ?? ''
@@ -40,10 +57,90 @@ function setLink() {
   }
   editor.value?.chain().focus().extendMarkRange('link').setLink({ href: url }).run()
 }
+
+function baseName(name: string): string {
+  return name.replace(/\.[^.]+$/, '')
+}
+
+/** 依次把文件处理并插入文档：blob 进资源池，文档里只放短引用 */
+async function insertFiles(files: File[]) {
+  const ed = editor.value
+  if (!ed) return
+  for (const file of files) {
+    const kind = mediaKindOf(file)
+    if (!kind) continue
+    try {
+      if (kind === 'image') {
+        const { blob } = await prepareImage(file)
+        const asset = await pool.addBlob(blob)
+        ed.chain().focus().setImage({ src: asset.blobUrl, alt: baseName(file.name) }).run()
+      } else if (kind === 'audio') {
+        const asset = await pool.addBlob(file)
+        ed.chain().focus().insertContent({ type: 'audio', attrs: { src: asset.blobUrl } }).run()
+      } else if (kind === 'video') {
+        const asset = await pool.addBlob(file)
+        const posterBlob = await makeVideoPoster(file)
+        const poster = posterBlob ? await pool.addBlob(posterBlob) : null
+        ed.chain()
+          .focus()
+          .insertContent({ type: 'video', attrs: { src: asset.blobUrl, poster: poster?.blobUrl ?? null } })
+          .run()
+      }
+    } catch (err) {
+      console.error('[LiteDoc] 插入媒体失败：', file.name, err)
+    }
+  }
+}
+
+function onFilePicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = input.files ? Array.from(input.files) : []
+  input.value = ''
+  if (files.length) void insertFiles(files)
+}
+
+function onPasteCapture(e: ClipboardEvent) {
+  const files = e.clipboardData ? Array.from(e.clipboardData.files) : []
+  const media = files.filter((f) => mediaKindOf(f) !== null)
+  if (!media.length) return
+  e.preventDefault()
+  e.stopPropagation()
+  void insertFiles(media)
+}
+
+function onDropCapture(e: DragEvent) {
+  const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : []
+  const media = files.filter((f) => mediaKindOf(f) !== null)
+  if (!media.length) return
+  e.preventDefault()
+  e.stopPropagation()
+  void insertFiles(media)
+}
+
+function onDragOverCapture(e: DragEvent) {
+  const types = e.dataTransfer?.types
+  if (types && Array.from(types).includes('Files')) e.preventDefault()
+}
+
+onMounted(() => {
+  const el = shellRef.value
+  if (!el) return
+  el.addEventListener('paste', onPasteCapture, true)
+  el.addEventListener('drop', onDropCapture, true)
+  el.addEventListener('dragover', onDragOverCapture, true)
+})
+
+onBeforeUnmount(() => {
+  const el = shellRef.value
+  if (!el) return
+  el.removeEventListener('paste', onPasteCapture, true)
+  el.removeEventListener('drop', onDropCapture, true)
+  el.removeEventListener('dragover', onDragOverCapture, true)
+})
 </script>
 
 <template>
-  <div class="editor-shell">
+  <div ref="shellRef" class="editor-shell">
     <div v-if="editor" class="toolbar">
       <button title="撤销" @click="editor.chain().focus().undo().run()">↶</button>
       <button title="重做" @click="editor.chain().focus().redo().run()">↷</button>
@@ -68,9 +165,17 @@ function setLink() {
       <button :class="{ on: editor.isActive('codeBlock') }" title="代码块" @click="editor.chain().focus().toggleCodeBlock().run()">代码块</button>
       <button title="分割线" @click="editor.chain().focus().setHorizontalRule().run()">分割线</button>
       <button title="插入 3×3 表格" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">表格</button>
+      <span class="sep" />
+      <button title="插入图片（也可粘贴或拖入）" @click="imageInput?.click()">图片</button>
+      <button title="插入音频" @click="audioInput?.click()">音频</button>
+      <button title="插入视频" @click="videoInput?.click()">视频</button>
     </div>
 
     <EditorContent class="editor-content" :editor="editor" />
+
+    <input ref="imageInput" type="file" accept="image/*" multiple hidden @change="onFilePicked" />
+    <input ref="audioInput" type="file" accept="audio/*" multiple hidden @change="onFilePicked" />
+    <input ref="videoInput" type="file" accept="video/*" multiple hidden @change="onFilePicked" />
   </div>
   <footer class="status">
     <span>{{ editor?.storage.characterCount.characters() ?? 0 }} 字</span>

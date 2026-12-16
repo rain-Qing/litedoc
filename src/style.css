@@ -108,6 +108,13 @@ body {
 
 .editor-content .ProseMirror hr { border: none; border-top: 1px solid var(--line); margin: 1.2em 0; }
 
+.editor-content .ProseMirror img { max-width: 100%; height: auto; border-radius: 4px; vertical-align: middle; }
+.editor-content .ProseMirror img.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 1px; }
+.editor-content .ProseMirror video { max-width: 100%; height: auto; display: block; margin: 0.6em 0; border-radius: 6px; background: #000; }
+.editor-content .ProseMirror video.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; }
+.editor-content .ProseMirror audio { width: 100%; margin: 0.6em 0; }
+.editor-content .ProseMirror audio.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
 .editor-content .ProseMirror table {
   border-collapse: collapse;
   width: 100%;
