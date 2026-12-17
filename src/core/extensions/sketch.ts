@@ -68,9 +68,47 @@ export const Sketch = Node.create({
     return [{ tag: 'svg.ld-sketch' }]
   },
 
+  addNodeView() {
+    return ({ node }) => {
+      const attrs = node.attrs as { viewBox?: string; paths?: string }
+      const viewBox = attrs.viewBox || SKETCH_VIEWBOX
+      const parts = viewBox.split(/\s+/).map(Number)
+      const width = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
+      const height = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 240
+      const ns = 'http://www.w3.org/2000/svg'
+      const svg = document.createElementNS(ns, 'svg')
+      svg.setAttribute('class', 'ld-sketch')
+      svg.setAttribute('xmlns', ns)
+      svg.setAttribute('viewBox', viewBox)
+      svg.setAttribute('width', String(width))
+      svg.setAttribute('height', String(height))
+      svg.setAttribute('preserveAspectRatio', 'xMidYMid meet')
+      svg.setAttribute('contenteditable', 'false')
+      for (const p of decodePaths(attrs.paths ?? '[]')) {
+        const path = document.createElementNS(ns, 'path')
+        path.setAttribute('d', p.d)
+        path.setAttribute('fill', 'none')
+        path.setAttribute('stroke', p.color ?? '#1f2328')
+        path.setAttribute('stroke-width', String(p.width ?? 3))
+        path.setAttribute('stroke-linecap', 'round')
+        path.setAttribute('stroke-linejoin', 'round')
+        svg.appendChild(path)
+      }
+      const wrap = document.createElement('div')
+      wrap.className = 'ld-sketch-wrap'
+      wrap.setAttribute('contenteditable', 'false')
+      wrap.appendChild(svg)
+      return { dom: wrap }
+    }
+  },
+
   renderHTML({ node, HTMLAttributes }) {
     const attrs = node.attrs as { viewBox?: string; paths?: string }
     const { paths } = attrs
+    const viewBox = attrs.viewBox || SKETCH_VIEWBOX
+    const parts = viewBox.split(/\s+/).map(Number)
+    const width = Number.isFinite(parts[2]) && parts[2] > 0 ? parts[2] : 400
+    const height = Number.isFinite(parts[3]) && parts[3] > 0 ? parts[3] : 240
     const list = decodePaths(paths ?? '[]')
     const children = list.map((p) => [
       'path',
@@ -88,6 +126,8 @@ export const Sketch = Node.create({
       mergeAttributes(HTMLAttributes, {
         class: 'ld-sketch',
         xmlns: 'http://www.w3.org/2000/svg',
+        width: String(width),
+        height: String(height),
         preserveAspectRatio: 'xMidYMid meet',
         contenteditable: 'false',
       }),

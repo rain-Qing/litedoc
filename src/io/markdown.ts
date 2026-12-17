@@ -252,6 +252,9 @@ function renderInlineNode(node: Node, pool: AssetPool): string {
       const classes = (el.getAttribute('class') ?? '').split(/\s+/)
       const inner = renderInlineNodes(el, pool)
       if (classes.includes('ld-wave')) return wrapMarker('%%', inner)
+      if (classes.includes('ld-mask')) {
+        return `<span class="ld-mask">${inner}</span>`
+      }
       if (classes.includes('ld-blink')) {
         const color = el.getAttribute('data-color') || (el as HTMLElement).style?.color || ''
         if (color) {

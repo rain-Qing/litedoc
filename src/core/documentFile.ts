@@ -36,6 +36,11 @@ export function escapeHtml(s: string): string {
 const MEDIA_ATTRS = ['src', 'poster'] as const
 const ASSET_SELECTOR = '[src],[poster]'
 
+/** 导出/复制时清除文本打码的临时展开态，确保文件打开后默认隐藏 */
+function clearRevealed(root: ParentNode): void {
+  root.querySelectorAll('span.ld-mask[data-revealed]').forEach((el) => el.removeAttribute('data-revealed'))
+}
+
 function serializeBlocks(root: ParentNode): string {
   const parts: string[] = []
   root.childNodes.forEach((node) => {
@@ -67,6 +72,7 @@ export function materializeAssets(html: string, pool: AssetPool): string {
   const tpl = document.createElement('template')
   tpl.innerHTML = html
   replaceAssetAttrs(tpl.content, pool)
+  clearRevealed(tpl.content)
   return tpl.innerHTML
 }
 
@@ -78,6 +84,7 @@ export function inlineAssets(html: string, pool: AssetPool): string {
   const tpl = document.createElement('template')
   tpl.innerHTML = html
   replaceAssetAttrs(tpl.content, pool)
+  clearRevealed(tpl.content)
   return serializeBlocks(tpl.content)
 }
 
@@ -130,6 +137,7 @@ export function exportDraftDocument(opts: ExportDocOptions): { html: string; ass
       }
     }
   }
+  clearRevealed(tpl.content)
   const assetIds = Array.from(used)
   return { html: wrapDocumentHtml(opts, serializeBlocks(tpl.content)), assetIds }
 }

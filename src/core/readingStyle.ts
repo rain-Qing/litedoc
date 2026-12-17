@@ -14,7 +14,7 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc img{max-width:100%;height:auto;border-radius:4px}
 .ld-doc video{max-width:100%;height:auto;border-radius:6px;display:block;margin:.6em 0;background:#000}
 .ld-doc audio{width:100%;margin:.6em 0}
-.ld-doc svg.ld-sketch{max-width:100%;height:auto;display:block;margin:.6em 0}
+.ld-doc svg.ld-sketch{width:400px;max-width:100%;height:auto;display:block;margin:.6em 0}
 .ld-doc svg.ld-sketch path{fill:none;stroke-linecap:round;stroke-linejoin:round}
 .ld-doc blockquote{margin:.8em 0;padding:2px 14px;border-left:3px solid var(--ld-quote);color:var(--ld-muted)}
 .ld-doc code{background:var(--ld-code-bg);padding:1px 5px;border-radius:4px;font-size:.9em}
@@ -33,6 +33,8 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc ul[data-type="taskList"] li>div>p{margin:0}
 .ld-doc ul[data-type="taskList"] li[data-checked="true"]>div>p{color:var(--ld-muted);text-decoration:line-through}
 .ld-doc .ld-wave{text-decoration:underline wavy #e5484d;text-underline-offset:3px}
+.ld-doc .ld-mask{background:#1f2328;color:transparent;border-radius:3px;padding:0 2px;cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.ld-doc .ld-mask.revealed,.ld-doc .ld-mask[data-revealed="true"]{background:transparent;color:inherit}
 .ld-doc .ld-blink{color:#e5484d;animation:ld-blink 1s ease-in-out infinite}
 @keyframes ld-blink{0%,100%{opacity:1}50%{opacity:.2}}
 @media print{body{background:#fff;color:#000}.ld-doc{max-width:none;padding:0}}

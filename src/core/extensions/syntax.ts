@@ -86,6 +86,29 @@ export const Blink = Mark.create({
   },
 })
 
+/** 文本打码：<span class="ld-mask">，默认隐藏文字，点击后在编辑/阅读中切换显示 */
+export const TextMask = Mark.create({
+  name: 'textMask',
+
+  addAttributes() {
+    return {
+      revealed: {
+        default: false,
+        parseHTML: () => false,
+        renderHTML: (attrs) => (attrs.revealed ? { 'data-revealed': 'true' } : {}),
+      },
+    }
+  },
+
+  parseHTML() {
+    return [{ tag: 'span.ld-mask' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['span', mergeAttributes(HTMLAttributes, { class: 'ld-mask' }), 0]
+  },
+})
+
 /** 带 ++文字++ 输入/粘贴规则的下划线（替换 StarterKit 内置 Underline） */
 export const SyntaxUnderline = Underline.extend({
   addInputRules() {

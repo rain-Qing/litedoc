@@ -12,9 +12,8 @@ import { AssetPool, base64ToBytes } from '../core/assetPool'
 import { DocImage } from '../core/extensions/image'
 import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
-import { Blink, SyntaxUnderline, Wave } from '../core/extensions/syntax'
+import { Blink, SyntaxUnderline, TextMask, Wave } from '../core/extensions/syntax'
 import { Sketch, SKETCH_VIEWBOX } from '../core/extensions/sketch'
-import { bakeMosaic, normalizeRect, type NormalizedRect } from '../core/masking'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
@@ -31,7 +30,54 @@ import {
 import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
 import { getDesktopBridge } from '../platform/bridge'
 import { DOMSerializer } from '@tiptap/pm/model'
-import { NodeSelection } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
+
+function toggleMaskReveal(view: EditorView, el: HTMLElement): void {
+  const { state } = view
+  let pos = 0
+  try {
+    pos = view.posAtDOM(el, 0)
+  } catch {
+    return
+  }
+  let maskFrom = -1
+  let revealed = false
+  state.doc.descendants((node, nodePos) => {
+    if (maskFrom >= 0) return false
+    if (!node.isText) return true
+    const mask = node.marks.find((m) => m.type.name === 'textMask')
+    if (!mask) return false
+    if (pos >= nodePos && pos <= nodePos + node.nodeSize) {
+      maskFrom = nodePos
+      revealed = Boolean(mask.attrs.revealed)
+    }
+    return false
+  })
+  if (maskFrom < 0) return
+  const markType = state.schema.marks.textMask
+  if (!markType) return
+  const $from = state.doc.resolve(maskFrom)
+  const parent = $from.parent
+  const parentStart = $from.start()
+  const children: Array<{ from: number; to: number; masked: boolean }> = []
+  parent.forEach((child, offset) => {
+    if (!child.isText) return
+    children.push({
+      from: parentStart + offset,
+      to: parentStart + offset + child.nodeSize,
+      masked: child.marks.some((m) => m.type.name === 'textMask'),
+    })
+  })
+  let idx = children.findIndex((c) => maskFrom >= c.from && maskFrom <= c.to && c.masked)
+  if (idx < 0) return
+  let from = children[idx].from
+  let to = children[idx].to
+  for (let i = idx - 1; i >= 0 && children[i].masked; i--) from = children[i].from
+  for (let i = idx + 1; i < children.length && children[i].masked; i++) to = children[i].to
+  const mark = markType.create({ revealed: !revealed })
+  const tr = state.tr.removeMark(from, to, markType).addMark(from, to, mark)
+  view.dispatch(tr)
+}
 
 let pool = new AssetPool()
 const shellRef = ref<HTMLElement | null>(null)
@@ -72,6 +118,7 @@ const editor = useEditor({
     SyntaxUnderline,
     Wave,
     Blink,
+    TextMask,
     Placeholder.configure({ placeholder: '开始写作…' }),
     CharacterCount,
     TableKit.configure({ table: { resizable: true } }),
@@ -83,6 +130,14 @@ const editor = useEditor({
     Sketch,
   ],
   editorProps: {
+    handleDOMEvents: {
+      click(view, event) {
+        const target = event.target as HTMLElement | null
+        const masked = target && typeof target.closest === 'function' ? target.closest('span.ld-mask') : null
+        if (masked) toggleMaskReveal(view, masked as HTMLElement)
+        return false
+      },
+    },
     handleClick(_view, _pos, event) {
       const target = event.target as HTMLElement | null
       const anchor = target && typeof target.closest === 'function' ? target.closest('a[href]') : null
@@ -634,7 +689,7 @@ function onDragOverCapture(e: DragEvent) {
   if (types && Array.from(types).includes('Files')) e.preventDefault()
 }
 
-/* ---------------- 荧光笔 / 图片打码 / 块级涂鸦 ---------------- */
+/* ---------------- 荧光笔 / 文本打码 / 块级涂鸦 ---------------- */
 
 const HIGHLIGHT_COLORS = [
   { value: '#ffe58a', name: '黄色' },
@@ -656,140 +711,6 @@ const BLINK_COLORS = [
 
 function toggleBlinkColor(color: string) {
   editor.value?.chain().focus().toggleMark('blink', { color }).run()
-}
-
-/* ---- 图片打码 ---- */
-const maskOpen = ref(false)
-const maskSrc = ref('')
-const maskRects = ref<NormalizedRect[]>([])
-const draftRect = ref<NormalizedRect | null>(null)
-const maskApplying = ref(false)
-let maskTarget: { pos: number; src: string } | null = null
-let maskDragStart: { x: number; y: number; boxW: number; boxH: number } | null = null
-
-function rectStyle(r: NormalizedRect): Record<string, string> {
-  return { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }
-}
-
-function openMaskDialog() {
-  const ed = editor.value
-  if (!ed) return
-  const sel = ed.state.selection
-  if (!(sel instanceof NodeSelection) || sel.node.type.name !== 'image') {
-    window.alert('请先点击选中要打码的图片，再点击“打码”。')
-    return
-  }
-  const src = String(sel.node.attrs.src ?? '')
-  if (!src.startsWith('blob:') && !src.startsWith('data:')) {
-    window.alert('仅支持对已内嵌到文档中的本地图片打码。')
-    return
-  }
-  maskTarget = { pos: sel.from, src }
-  maskSrc.value = src
-  maskRects.value = []
-  draftRect.value = null
-  maskOpen.value = true
-}
-
-function closeMask() {
-  maskOpen.value = false
-  maskTarget = null
-  maskDragStart = null
-  draftRect.value = null
-}
-
-function maskPoint(e: PointerEvent): { x: number; y: number; boxW: number; boxH: number } | null {
-  const el = e.currentTarget as HTMLElement | null
-  if (!el) return null
-  const box = el.getBoundingClientRect()
-  if (!(box.width > 0) || !(box.height > 0)) return null
-  return {
-    x: Math.min(box.width, Math.max(0, e.clientX - box.left)),
-    y: Math.min(box.height, Math.max(0, e.clientY - box.top)),
-    boxW: box.width,
-    boxH: box.height,
-  }
-}
-
-function onMaskDown(e: PointerEvent) {
-  if (e.button !== 0) return
-  const p = maskPoint(e)
-  if (!p) return
-  maskDragStart = p
-  draftRect.value = { x: p.x / p.boxW, y: p.y / p.boxH, w: 0, h: 0 }
-  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
-  e.preventDefault()
-}
-
-function onMaskMove(e: PointerEvent) {
-  if (!maskDragStart) return
-  const p = maskPoint(e)
-  if (!p) return
-  const s = maskDragStart
-  draftRect.value = {
-    x: Math.min(s.x, p.x) / s.boxW,
-    y: Math.min(s.y, p.y) / s.boxH,
-    w: Math.abs(p.x - s.x) / s.boxW,
-    h: Math.abs(p.y - s.y) / s.boxH,
-  }
-}
-
-function onMaskUp(e: PointerEvent) {
-  if (!maskDragStart) return
-  const p = maskPoint(e)
-  const s = maskDragStart
-  maskDragStart = null
-  draftRect.value = null
-  if (!p) return
-  const rect = normalizeRect(s.x, s.y, p.x, p.y, s.boxW, s.boxH)
-  if (rect) maskRects.value.push(rect)
-}
-
-function undoMaskRect() {
-  maskRects.value.pop()
-}
-
-function clearMaskRects() {
-  maskRects.value = []
-}
-
-async function sourceBlob(uri: string): Promise<Blob> {
-  if (uri.startsWith('blob:')) {
-    const id = pool.idOfBlobUrl(uri)
-    const asset = id ? pool.get(id) : undefined
-    if (!asset) throw new Error('资源不存在')
-    return new Blob([base64ToBytes(asset.base64) as unknown as BlobPart], { type: asset.mime })
-  }
-  if (uri.startsWith('data:')) {
-    const res = await fetch(uri)
-    return res.blob()
-  }
-  throw new Error('不支持的图片地址')
-}
-
-async function applyMask() {
-  if (!maskTarget || !maskRects.value.length || maskApplying.value) return
-  const target = maskTarget
-  const rects = maskRects.value.slice()
-  maskApplying.value = true
-  try {
-    const source = await sourceBlob(target.src)
-    const baked = await bakeMosaic(source, rects)
-    const asset = await pool.addBlob(baked)
-    const ed = editor.value
-    if (!ed) throw new Error('编辑器不可用')
-    const node = ed.state.doc.nodeAt(target.pos)
-    if (!node || node.type.name !== 'image') throw new Error('图片位置已变化')
-    // 新字节作为新的内容寻址资源替换图片 src；导出时旧资源因不再被引用会被过滤掉
-    const tr = ed.state.tr.setNodeMarkup(target.pos, undefined, { ...node.attrs, src: asset.blobUrl })
-    ed.view.dispatch(tr)
-    closeMask()
-  } catch (err) {
-    console.error('[LiteDoc] 图片打码失败：', err)
-    window.alert('打码失败：无法处理该图片（请重试或重新插入图片）。')
-  } finally {
-    maskApplying.value = false
-  }
 }
 
 /* ---- 块级涂鸦 ---- */
@@ -1058,40 +979,11 @@ defineExpose({
       <button title="插入图片（也可粘贴或拖入）" @click="imageInput?.click()">图片</button>
       <button title="插入音频" @click="audioInput?.click()">音频</button>
       <button title="插入视频" @click="videoInput?.click()">视频</button>
-      <button title="对选中的图片打码（先点击选中图片）" @click="openMaskDialog">打码</button>
+      <button :class="{ on: editor.isActive('textMask') }" title="给选中文字打码（隐藏显示，点击可查看）" @click="editor.chain().focus().toggleMark('textMask').run()">打码</button>
       <button title="插入块级涂鸦（内联 SVG）" @click="openSketchDialog">涂鸦</button>
     </div>
 
     <EditorContent class="editor-content" :editor="editor" />
-
-    <div v-if="maskOpen" class="modal-mask" @click.self="closeMask">
-      <div class="modal-card">
-        <h3>图片打码</h3>
-        <p class="hint">在图片上按住拖动框选要打码的区域（可框选多处），应用后马赛克会写入图片像素，不可撤销。</p>
-        <div class="mask-stage">
-          <img :src="maskSrc" alt="打码预览" draggable="false" @dragstart.prevent />
-          <div
-            class="mask-overlay"
-            @pointerdown="onMaskDown"
-            @pointermove="onMaskMove"
-            @pointerup="onMaskUp"
-            @pointercancel="onMaskUp"
-          >
-            <div v-for="(r, i) in maskRects" :key="i" class="mask-rect" :style="rectStyle(r)" />
-            <div v-if="draftRect" class="mask-rect draft" :style="rectStyle(draftRect)" />
-          </div>
-        </div>
-        <div class="modal-actions">
-          <button :disabled="!maskRects.length" @click="undoMaskRect">撤销上一块</button>
-          <button :disabled="!maskRects.length" @click="clearMaskRects">清空</button>
-          <span class="spacer" />
-          <button @click="closeMask">取消</button>
-          <button class="primary" :disabled="!maskRects.length || maskApplying" @click="applyMask">
-            {{ maskApplying ? '处理中…' : '应用打码' }}
-          </button>
-        </div>
-      </div>
-    </div>
 
     <div v-if="sketchOpen" class="modal-mask" @click.self="closeSketchDialog">
       <div class="modal-card">

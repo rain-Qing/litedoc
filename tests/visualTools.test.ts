@@ -3,8 +3,10 @@ import { generateHTML, generateJSON } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
 import { Sketch } from '../src/core/extensions/sketch'
-import { normalizeRect, toPixelRects } from '../src/core/masking'
+import { TextMask } from '../src/core/extensions/syntax'
 import { AssetPool } from '../src/core/assetPool'
+import { exportDocument } from '../src/core/documentFile'
+import { ENHANCE_SCRIPT } from '../src/core/enhanceScript'
 import { htmlToMarkdown, markdownToHtml } from '../src/io/markdown'
 
 describe('荧光笔多色', () => {
@@ -63,23 +65,36 @@ describe('块级涂鸦节点', () => {
   })
 })
 
-describe('图片打码几何工具', () => {
-  it('normalizeRect 处理反向拖动并裁剪到图片内', () => {
-    expect(normalizeRect(80, 60, 20, 10, 200, 100)).toEqual({ x: 0.1, y: 0.1, w: 0.3, h: 0.5 })
-    expect(normalizeRect(-20, -20, 50, 50, 100, 100)).toEqual({ x: 0, y: 0, w: 0.5, h: 0.5 })
+describe('文本打码', () => {
+  const ext = [StarterKit, TextMask]
+
+  it('span.ld-mask 解析为 textMask mark 并原样渲染', () => {
+    const html = '<p>公开<span class="ld-mask">机密内容</span>尾部</p>'
+    const json = generateJSON(html, ext)
+    const out = generateHTML(json, ext)
+    expect(out).toContain('<span class="ld-mask">机密内容</span>')
   })
 
-  it('过小或非法区域返回 null', () => {
-    expect(normalizeRect(10, 10, 11, 11, 100, 100)).toBeNull()
-    expect(normalizeRect(0, 0, 10, 10, 0, 100)).toBeNull()
+  it('导出时清除打码展开态并附带点击查看脚本', () => {
+    const pool = new AssetPool()
+    const out = exportDocument({
+      title: '测试',
+      bodyHtml: '<p><span class="ld-mask" data-revealed="true">机密</span></p>',
+      pool,
+    })
+    expect(out).toContain('<p><span class="ld-mask">机密</span></p>')
+    expect(out).toContain('.ld-doc .ld-mask')
+    expect(ENHANCE_SCRIPT).toContain('.ld-doc span.ld-mask')
+    pool.dispose()
   })
 
-  it('toPixelRects 换算并限制在边界内', () => {
-    expect(toPixelRects([{ x: 0.5, y: 0.5, w: 0.5, h: 0.5 }], 100, 50)).toEqual([
-      { x: 50, y: 25, w: 50, h: 25 },
-    ])
-    const edge = toPixelRects([{ x: 0.99, y: 0.99, w: 0.1, h: 0.1 }], 100, 100)[0]
-    expect(edge.x + edge.w).toBeLessThanOrEqual(100)
-    expect(edge.y + edge.h).toBeLessThanOrEqual(100)
+  it('markdown 往返保留文本打码标记', async () => {
+    const html = await markdownToHtml('<p>公开<span class="ld-mask">机密内容</span>尾部</p>')
+    const pool = new AssetPool()
+    const back = htmlToMarkdown(html, pool)
+    expect(back).toContain('<span class="ld-mask">机密内容</span>')
+    const html2 = await markdownToHtml(back)
+    expect(html2).toContain('<span class="ld-mask">机密内容</span>')
+    pool.dispose()
   })
 })

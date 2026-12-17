@@ -233,16 +233,29 @@ body {
 .toolbar button.swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---------------- 块级涂鸦（内联 SVG） ---------------- */
+.editor-content .ProseMirror .ld-sketch-wrap { display: block; margin: 0.6em 0; }
 .editor-content .ProseMirror svg.ld-sketch {
+  width: 400px;
   max-width: 100%;
   height: auto;
   display: block;
-  margin: 0.6em 0;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-.editor-content .ProseMirror svg.ld-sketch.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; }
+.editor-content .ProseMirror .ld-sketch-wrap.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+
+/* ---------------- 文本打码 ---------------- */
+.editor-content .ProseMirror .ld-mask {
+  background: #1f2328;
+  color: transparent;
+  border-radius: 3px;
+  padding: 0 2px;
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.editor-content .ProseMirror .ld-mask[data-revealed="true"] { background: transparent; color: inherit; }
 
 /* ---------------- 右下角语法说明按钮 ---------------- */
 .syntax-help { position: fixed; right: 18px; bottom: 18px; z-index: 90; }
@@ -313,7 +326,7 @@ body {
   color: var(--accent);
 }
 
-/* ---------------- 对话框（图片打码 / 涂鸦） ---------------- */
+/* ---------------- 对话框（涂鸦） ---------------- */
 .modal-mask {
   position: fixed;
   inset: 0;
@@ -336,19 +349,6 @@ body {
 }
 .modal-card h3 { margin: 0 0 6px; font-size: 16px; }
 .modal-card .hint { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.mask-stage {
-  position: relative;
-  display: inline-block;
-  max-width: 100%;
-  line-height: 0;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #f4f4f2;
-}
-.mask-stage img { display: block; max-width: 100%; max-height: 60vh; user-select: none; }
-.mask-overlay { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
-.mask-rect { position: absolute; background: rgba(0, 0, 0, 0.86); pointer-events: none; }
-.mask-rect.draft { background: rgba(229, 72, 77, 0.35); border: 1px dashed #e5484d; box-sizing: border-box; }
 .modal-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .modal-actions .spacer { flex: 1; }
 .modal-actions button {

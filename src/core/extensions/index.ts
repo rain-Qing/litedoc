@@ -1,7 +1,7 @@
 export { DocImage } from './image'
 export { Audio } from './audio'
 export { Video } from './video'
-export { Wave, Blink, SyntaxUnderline } from './syntax'
+export { Wave, Blink, TextMask, SyntaxUnderline } from './syntax'
 export { Sketch } from './sketch'
 
 import { DocImage } from './image'

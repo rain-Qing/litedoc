@@ -24,13 +24,15 @@ describe('语法说明', () => {
     }
     expect(html).toContain('++文字++')
     expect(html).toContain('- [ ] 待办')
-    expect(html).toContain('图片打码')
+    expect(html).toContain('文本打码')
   })
 
   it('导出阅读样式包含任务列表对齐、完成态与闪烁动画样式', () => {
     expect(READING_CSS).toContain('ul[data-type="taskList"] li>div>p{margin:0}')
     expect(READING_CSS).toContain('li[data-checked="true"]>div>p')
     expect(READING_CSS).toContain('@keyframes ld-blink')
+    expect(READING_CSS).toContain('.ld-doc .ld-mask{')
+    expect(READING_CSS).toContain('.ld-doc .ld-mask.revealed,')
     expect(READING_CSS).not.toContain('.ld-blink{animation:none')
   })
 })
