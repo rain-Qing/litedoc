@@ -43,14 +43,16 @@ describe('markdownToHtml', () => {
   })
 
   it('清洗脚本、事件属性与 javascript: 链接', async () => {
+    // 不用 <iframe> 作为样例：happy-dom 解析到 iframe 时会向控制台输出“iframe 加载被禁用”的错误（真实浏览器 DOMParser 为惰性解析，无此问题）
     const md =
-      '<script>alert(1)</script>\n\n<a href="javascript:alert(1)" onclick="evil()">链接</a>\n\n<iframe src="https://x"></iframe>\n'
+      '<script>alert(1)</script>\n\n<a href="javascript:alert(1)" onclick="evil()">链接</a>\n\n<object data="https://x"></object><embed src="https://x">\n'
     const html = await markdownToHtml(md)
     expect(html).not.toContain('<script')
     expect(html).not.toContain('alert(1)')
     expect(html).not.toContain('onclick')
     expect(html).not.toContain('javascript:')
-    expect(html).not.toContain('<iframe')
+    expect(html).not.toContain('<object')
+    expect(html).not.toContain('<embed')
     expect(html).toContain('链接')
   })
 

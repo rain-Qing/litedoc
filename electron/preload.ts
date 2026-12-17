@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 function on(channel: string, cb: (payload: unknown) => void): () => void {
   const handler = (_event: unknown, payload: unknown) => cb(payload)
@@ -33,4 +33,12 @@ contextBridge.exposeInMainWorld('litedoc', {
   },
   readRelativeFile: (basePath: string, relPath: string) =>
     ipcRenderer.invoke('doc:read-relative', basePath, relPath),
+  /** 取拖入文件的真实本地路径（Electron 新版本不再提供 File.path）；非本地文件返回空字符串 */
+  getPathForFile: (file: File) => {
+    try {
+      return webUtils.getPathForFile(file) || ''
+    } catch {
+      return ''
+    }
+  },
 })

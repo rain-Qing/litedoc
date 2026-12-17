@@ -53,6 +53,8 @@ export interface DesktopBridge {
   onFlushDraft(handler: () => Promise<void> | void): () => void
   /** 读取 Markdown 同目录相对路径资源（用于解析相对路径图片）；找不到或越界返回 null */
   readRelativeFile(basePath: string, relPath: string): Promise<DesktopRelativeFile | null>
+  /** 取拖入文件的真实本地路径（用于原地保存 / 解析相对路径）；非本地文件返回空字符串 */
+  getPathForFile(file: File): string
 }
 
 export function getDesktopBridge(): DesktopBridge | null {

@@ -563,11 +563,14 @@ function onPasteCapture(e: ClipboardEvent) {
 function onDropCapture(e: DragEvent) {
   const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : []
   if (!files.length) return
+  const desktop = getDesktopBridge()
+  const pathOf = (f: File): string | null => desktop?.getPathForFile(f) || null
   const html = files.find(isHtmlFile)
   if (html) {
     e.preventDefault()
     e.stopPropagation()
-    void openFromFile(html, null)
+    // 桌面版可拿到真实路径：打开后 Ctrl+S 可原地保存
+    void openFromFile(html, null, pathOf(html))
     return
   }
   const mdFile = files.find(isMarkdownFile)
@@ -577,6 +580,7 @@ function onDropCapture(e: DragEvent) {
     void importMarkdownFromFiles(
       mdFile,
       files.filter((f) => f !== mdFile),
+      pathOf(mdFile),
     )
     return
   }
