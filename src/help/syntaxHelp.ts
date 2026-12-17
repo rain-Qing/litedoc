@@ -67,6 +67,7 @@ export const SYNTAX_SECTIONS: SyntaxSection[] = [
       { syntax: '视频封面', desc: '插入视频时自动截取首帧作为封面' },
       { syntax: '文本打码', desc: '选中要隐藏的文字后点工具栏“打码”，默认显示为灰色颗粒遮挡，点击遮挡处可显示/隐藏原文；选中打码文字不会显示原文；导出后在阅读页同样支持点击查看' },
       { syntax: '块级涂鸦', desc: '点工具栏“涂鸦”，在画布上按住拖动绘制（可选颜色、撤销一笔、清空），点“插入涂鸦”后插入内联 SVG 块，可缩放、可导出保留' },
+      { syntax: '粘贴网页图片', desc: '从网页复制图文直接粘贴时，自动下载外链图片并内嵌保存；跨域失败时保留外链并加虚线标记' },
     ],
     note: '复制包含图片/音视频的选区时，剪贴板里会还原为内嵌 data URI，粘到其他文档或聊天窗口不会丢图。',
   },
@@ -80,6 +81,7 @@ export const SYNTAX_SECTIONS: SyntaxSection[] = [
       { syntax: '导出MD', desc: '顶栏按钮，导出 Markdown 文本（图片/音视频以 data URI 内嵌，自定义语法降级为对应 HTML 标签）' },
       { syntax: '保存格式', desc: '保存为单个自包含 .html 文件：图片、音频、视频全部内嵌，发给别人双击即可用浏览器打开' },
       { syntax: '自动草稿', desc: '编辑后约 1.5 秒自动写入浏览器 IndexedDB；再次打开软件会自动加载上次草稿；顶部“草稿”按钮可另存为独立草稿、打开其它草稿或删除草稿；保存 / 新建 / 打开新文件后清除当前草稿' },
+      { syntax: '暗色主题', desc: '顶栏“暗色 / 浅色”按钮一键切换界面主题并记住选择；首次打开默认跟随系统设置' },
     ],
     note: '标题可直接在顶栏输入框修改；顶栏会显示当前文件名或“● 未保存”。有未保存修改时，新建 / 打开其他文件前会先确认。',
   },
@@ -122,6 +124,7 @@ export function buildSyntaxHelpHtml(): string {
 <title>轻文档 LiteDoc · 语法说明</title>
 <style>
 :root{color-scheme:light;--bg:#f5f6f8;--card:#fff;--text:#1f2328;--muted:#6b7280;--line:#e5e5e0;--code-bg:#f2f2ef;--accent:#d97706}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#16181c;--card:#1f2228;--text:#e6e8eb;--muted:#9aa1ab;--line:#363c46;--code-bg:#2c323b;--accent:#f59e0b}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.6}
 .wrap{max-width:820px;margin:0 auto;padding:26px 20px 48px}
@@ -133,7 +136,7 @@ header p{margin:0 0 18px;color:var(--muted);font-size:13px}
 ul{list-style:none;margin:0;padding:0}
 li{display:grid;grid-template-columns:minmax(150px,auto) 1fr;gap:6px 14px;align-items:start;padding:6px 0;border-top:1px dashed var(--line)}
 li:first-child{border-top:none}
-code{display:inline-block;background:var(--code-bg);border-radius:6px;padding:2px 7px;font-family:Consolas,"SFMono-Regular",Menlo,monospace;font-size:12.5px;color:#1f2328;white-space:pre-wrap;word-break:break-word}
+code{display:inline-block;background:var(--code-bg);border-radius:6px;padding:2px 7px;font-family:Consolas,"SFMono-Regular",Menlo,monospace;font-size:12.5px;color:var(--text);white-space:pre-wrap;word-break:break-word}
 li>span{padding-top:1px}
 .note{margin:10px 0 0;color:var(--muted);font-size:12.5px;line-height:1.65}
 footer{margin-top:18px;color:var(--muted);font-size:12px;text-align:center}

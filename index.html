@@ -4,6 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>轻文档 LiteDoc</title>
+    <script>
+      // 首屏前预设主题，避免暗色偏好下的白屏闪烁
+      ;(function () {
+        try {
+          var s = localStorage.getItem('litedoc-theme')
+          var t =
+            s === 'light' || s === 'dark'
+              ? s
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+          document.documentElement.dataset.theme = t
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

@@ -3,11 +3,31 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import RichEditor from './editor/RichEditor.vue'
 import SyntaxHelpButton from './help/SyntaxHelpButton.vue'
 import { getDesktopBridge, type DesktopServiceStatus } from './platform/bridge'
+import {
+  applyTheme,
+  readStoredTheme,
+  resolveInitialTheme,
+  toggleTheme,
+  type ThemeMode,
+} from './core/theme'
 
 const editorRef = ref<InstanceType<typeof RichEditor> | null>(null)
 const desktop = getDesktopBridge()
 const service = ref<DesktopServiceStatus | null>(null)
 let offService: (() => void) | null = null
+const theme = ref<ThemeMode>(resolveInitialTheme())
+let themeMedia: MediaQueryList | null = null
+
+function onToggleTheme() {
+  theme.value = toggleTheme(theme.value)
+}
+
+function onSystemThemeChange(e: MediaQueryListEvent) {
+  // 用户尚未手动选择过主题时，跟随系统变化
+  if (readStoredTheme()) return
+  theme.value = e.matches ? 'dark' : 'light'
+  applyTheme(theme.value)
+}
 
 function onTitleInput(e: Event) {
   const el = editorRef.value
@@ -22,6 +42,8 @@ function onServiceClick() {
 }
 
 onMounted(async () => {
+  themeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null
+  themeMedia?.addEventListener?.('change', onSystemThemeChange)
   if (!desktop) return
   try {
     service.value = await desktop.getServiceStatus()
@@ -35,6 +57,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   offService?.()
+  themeMedia?.removeEventListener?.('change', onSystemThemeChange)
 })
 </script>
 
@@ -50,6 +73,11 @@ onBeforeUnmount(() => {
     />
     <span class="file-state">{{ editorRef?.dirty ? '● 未保存' : editorRef?.fileName }}</span>
     <span class="spacer" />
+    <button
+      class="theme-toggle"
+      :title="theme === 'dark' ? '切换到浅色主题' : '切换到暗色主题'"
+      @click="onToggleTheme"
+    >{{ theme === 'dark' ? '浅色' : '暗色' }}</button>
     <button :class="{ on: editorRef?.outlineOpen }" title="显示/隐藏大纲目录" @click="editorRef?.toggleOutline()">大纲</button>
     <button title="草稿管理（自动保存草稿、另存为草稿、打开/删除）" @click="editorRef?.openDraftManager()">草稿</button>
     <button title="新建空白文档" @click="editorRef?.newDocument()">新建</button>
