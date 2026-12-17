@@ -35,6 +35,7 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc .ld-wave{text-decoration:underline wavy #e5484d;text-underline-offset:3px}
 .ld-doc .ld-mask{background-color:#aeaca4;background-image:var(--ld-sand),radial-gradient(circle at 2px 3px,rgba(255,255,255,.42) 0 .7px,transparent 1.3px),radial-gradient(circle at 6px 5px,rgba(50,48,42,.32) 0 .8px,transparent 1.4px);background-size:72px 72px,7px 7px,11px 11px;background-position:0 0,0 0,3px 4px;box-shadow:inset 0 0 0 1px rgba(120,118,110,.28);color:transparent;border-radius:3px;padding:0 3px;cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .ld-doc .ld-mask.revealed,.ld-doc .ld-mask[data-revealed="true"]{background:transparent;color:inherit}
+.ld-doc .ld-mask:not(.revealed)::selection{background:rgba(37,99,235,.22);color:transparent;-webkit-text-fill-color:transparent;text-shadow:none}
 .ld-doc .ld-blink{color:#e5484d;animation:ld-blink 1s ease-in-out infinite}
 @keyframes ld-blink{0%,100%{opacity:1}50%{opacity:.2}}
 @media print{body{background:#fff;color:#000}.ld-doc{max-width:none;padding:0}}

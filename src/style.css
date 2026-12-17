@@ -263,10 +263,13 @@ body {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-.editor-content .ProseMirror .ld-mask[data-revealed="true"],
-.editor-content .ProseMirror span.ld-mask:has(.selection-reveal),
-.editor-content .ProseMirror span.ld-mask.selection-reveal { background: transparent; color: inherit; }
-.editor-content .ProseMirror .selection-reveal { color: inherit; background: transparent; }
+.editor-content .ProseMirror .ld-mask[data-revealed="true"] { background: transparent; color: inherit; }
+.editor-content .ProseMirror .ld-mask:not([data-revealed="true"])::selection {
+  background: rgba(37, 99, 235, 0.22);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+}
 
 /* ---------------- 右下角语法说明按钮 ---------------- */
 .syntax-help { position: fixed; right: 18px; bottom: 18px; z-index: 90; }

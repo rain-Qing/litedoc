@@ -8,8 +8,6 @@
  */
 import { Mark, markInputRule, markPasteRule, mergeAttributes } from '@tiptap/core'
 import Underline from '@tiptap/extension-underline'
-import { Plugin } from '@tiptap/pm/state'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
 const WAVE_INPUT_RE = /(?:^|\s)(%%(?!\s+%%)((?:[^%]+))%%(?!\s+%%))$/
 const WAVE_PASTE_RE = /(?:^|\s)(%%(?!\s+%%)((?:[^%]+))%%(?!\s+%%))/g
@@ -108,33 +106,6 @@ export const TextMask = Mark.create({
 
   renderHTML({ HTMLAttributes }) {
     return ['span', mergeAttributes(HTMLAttributes, { class: 'ld-mask' }), 0]
-  },
-
-  addProseMirrorPlugins() {
-    return [
-      new Plugin({
-        props: {
-          decorations(state) {
-            const { selection, doc } = state
-            if (selection.empty) return DecorationSet.empty
-            const decos: Decoration[] = []
-            doc.nodesBetween(selection.from, selection.to, (node, pos) => {
-              if (!node.isText) return
-              const hasMask = node.marks.some((m) => m.type.name === 'textMask')
-              if (hasMask && node.nodeSize > 0) {
-                decos.push(
-                  Decoration.inline(pos, pos + node.nodeSize, {
-                    class: 'selection-reveal',
-                    'data-selection-reveal': 'true',
-                  }),
-                )
-              }
-            })
-            return decos.length ? DecorationSet.create(doc, decos) : DecorationSet.empty
-          },
-        },
-      }),
-    ]
   },
 })
 
