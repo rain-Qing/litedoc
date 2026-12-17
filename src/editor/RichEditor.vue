@@ -647,6 +647,17 @@ function toggleHighlightColor(color: string) {
   editor.value?.chain().focus().toggleHighlight({ color }).run()
 }
 
+const BLINK_COLORS = [
+  { value: '#e5484d', name: '红色' },
+  { value: '#d97706', name: '橙色' },
+  { value: '#16a34a', name: '绿色' },
+  { value: '#2563eb', name: '蓝色' },
+] as const
+
+function toggleBlinkColor(color: string) {
+  editor.value?.chain().focus().toggleMark('blink', { color }).run()
+}
+
 /* ---- 图片打码 ---- */
 const maskOpen = ref(false)
 const maskSrc = ref('')
@@ -1022,7 +1033,18 @@ defineExpose({
         />
       </span>
       <button :class="{ on: editor.isActive('wave') }" title="波浪线（也可输入 %%文字%%）" @click="editor.chain().focus().toggleMark('wave').run()">波浪线</button>
-      <button :class="{ on: editor.isActive('blink') }" title="闪烁（也可输入 !!文字!!）" @click="editor.chain().focus().toggleMark('blink').run()">闪烁</button>
+      <button :class="{ on: editor.isActive('blink') }" title="闪烁（也可输入 !!文字!!，默认红色）" @click="editor.chain().focus().toggleMark('blink').run()">闪烁</button>
+      <span class="hl-palette">
+        <button
+          v-for="c in BLINK_COLORS"
+          :key="c.value"
+          class="swatch"
+          :class="{ on: editor.isActive('blink', { color: c.value }) }"
+          :style="{ backgroundColor: c.value }"
+          :title="`闪烁颜色：${c.name}`"
+          @click="toggleBlinkColor(c.value)"
+        />
+      </span>
       <button :class="{ on: editor.isActive('link') }" title="链接" @click="setLink">链接</button>
       <span class="sep" />
       <button :class="{ on: editor.isActive('bulletList') }" title="无序列表" @click="editor.chain().focus().toggleBulletList().run()">• 列表</button>

@@ -154,10 +154,10 @@ body {
 .editor-content .ProseMirror mark { background: #ffe58a; padding: 0 1px; border-radius: 2px; }
 
 .editor-content .ProseMirror .ld-wave { text-decoration: underline wavy #e5484d; text-underline-offset: 3px; }
-.editor-content .ProseMirror .ld-blink { animation: ld-blink 1.2s linear infinite; }
+.editor-content .ProseMirror .ld-blink { color: #e5484d; animation: ld-blink 1s ease-in-out infinite; }
 @keyframes ld-blink {
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0.12; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
 }
 
 .editor-content .ProseMirror hr { border: none; border-top: 1px solid var(--line); margin: 1.2em 0; }

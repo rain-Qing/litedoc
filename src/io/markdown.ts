@@ -252,7 +252,14 @@ function renderInlineNode(node: Node, pool: AssetPool): string {
       const classes = (el.getAttribute('class') ?? '').split(/\s+/)
       const inner = renderInlineNodes(el, pool)
       if (classes.includes('ld-wave')) return wrapMarker('%%', inner)
-      if (classes.includes('ld-blink')) return wrapMarker('!!', inner)
+      if (classes.includes('ld-blink')) {
+        const color = el.getAttribute('data-color') || (el as HTMLElement).style?.color || ''
+        if (color) {
+          const safe = escapeAttr(color)
+          return `<span class="ld-blink" data-color="${safe}" style="color: ${safe}">${inner}</span>`
+        }
+        return wrapMarker('!!', inner)
+      }
       return inner
     }
     case 'AUDIO':

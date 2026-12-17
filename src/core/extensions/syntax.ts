@@ -46,12 +46,44 @@ export const Wave = createDelimitedMark({
   pasteRe: WAVE_PASTE_RE,
 })
 
-/** 闪烁：!!文字!! → <span class="ld-blink"> */
-export const Blink = createDelimitedMark({
+/** 闪烁：!!文字!! → <span class="ld-blink">，支持自定义文字颜色（color 属性，默认红色由样式提供） */
+export const Blink = Mark.create({
   name: 'blink',
-  className: 'ld-blink',
-  inputRe: BLINK_INPUT_RE,
-  pasteRe: BLINK_PASTE_RE,
+
+  addAttributes() {
+    return {
+      color: {
+        default: null,
+        parseHTML: (el) => {
+          const attr = el.getAttribute('data-color')
+          if (attr) return attr
+          const styleColor = (el as HTMLElement).style?.color
+          return styleColor || null
+        },
+        renderHTML: (attrs) => {
+          const color = typeof attrs.color === 'string' ? attrs.color.trim() : ''
+          if (!color) return {}
+          return { 'data-color': color, style: `color: ${color}` }
+        },
+      },
+    }
+  },
+
+  parseHTML() {
+    return [{ tag: 'span.ld-blink' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['span', mergeAttributes(HTMLAttributes, { class: 'ld-blink' }), 0]
+  },
+
+  addInputRules() {
+    return [markInputRule({ find: BLINK_INPUT_RE, type: this.type })]
+  },
+
+  addPasteRules() {
+    return [markPasteRule({ find: BLINK_PASTE_RE, type: this.type })]
+  },
 })
 
 /** 带 ++文字++ 输入/粘贴规则的下划线（替换 StarterKit 内置 Underline） */

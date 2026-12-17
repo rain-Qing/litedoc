@@ -28,4 +28,14 @@ describe('自定义扩展语法编辑器节点', () => {
     expect(out).toContain('<mark>高</mark>')
     expect(out).toContain('<s>删</s>')
   })
+
+  it('闪烁支持颜色属性，解析与渲染保留 data-color 与内联颜色', () => {
+    const html =
+      '<p><span class="ld-blink" data-color="#2563eb" style="color: #2563eb">闪</span><span class="ld-blink">红</span></p>'
+    const json = generateJSON(html, extensions)
+    const out = generateHTML(json, extensions)
+    expect(out).toContain('data-color="#2563eb"')
+    expect(out).toContain('color: #2563eb')
+    expect(out).toContain('<span class="ld-blink">红</span>')
+  })
 })

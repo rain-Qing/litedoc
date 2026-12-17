@@ -9,6 +9,20 @@ import { htmlToMarkdown, markdownToHtml } from '../src/io/markdown'
 const taskExtensions = [StarterKit, TaskList, TaskItem]
 
 describe('markdownToHtml', () => {
+  it('带颜色的闪烁 span 在 markdown 往返中保留颜色', async () => {
+    const html = await markdownToHtml(
+      '<p><span class="ld-blink" data-color="#16a34a" style="color: #16a34a">闪</span></p>',
+    )
+    const pool = new AssetPool()
+    const md = htmlToMarkdown(html, pool)
+    expect(md).toContain('data-color="#16a34a"')
+    expect(md).toContain('style="color: #16a34a"')
+    const back = await markdownToHtml(md)
+    expect(back).toContain('class="ld-blink"')
+    expect(back).toContain('data-color="#16a34a"')
+    pool.dispose()
+  })
+
   it('解析标题、强调、列表、表格', async () => {
     const md = '# 标题\n\n**粗** *斜* ~~删~~ `code`\n\n- 甲\n- 乙\n\n| A | B |\n|---|---|\n| 1 | 2 |\n'
     const html = await markdownToHtml(md)

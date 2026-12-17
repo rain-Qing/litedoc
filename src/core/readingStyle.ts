@@ -33,7 +33,7 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc ul[data-type="taskList"] li>div>p{margin:0}
 .ld-doc ul[data-type="taskList"] li[data-checked="true"]>div>p{color:var(--ld-muted);text-decoration:line-through}
 .ld-doc .ld-wave{text-decoration:underline wavy #e5484d;text-underline-offset:3px}
-.ld-doc .ld-blink{animation:ld-blink 1.2s linear infinite}
-@keyframes ld-blink{0%,49%{opacity:1}50%,100%{opacity:.12}}
+.ld-doc .ld-blink{color:#e5484d;animation:ld-blink 1s ease-in-out infinite}
+@keyframes ld-blink{0%,100%{opacity:1}50%{opacity:.2}}
 @media print{body{background:#fff;color:#000}.ld-doc{max-width:none;padding:0}}
 `.trim()
