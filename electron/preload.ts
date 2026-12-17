@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('litedoc', {
   isDesktop: true,
   openDocument: () => ipcRenderer.invoke('doc:open'),
   saveFile: (opts: unknown) => ipcRenderer.invoke('doc:save', opts),
+  exportPdf: (opts: unknown) => ipcRenderer.invoke('doc:export-pdf', opts),
   openLink: (url: string) => ipcRenderer.send('link:open', url),
   openServicePanel: () => ipcRenderer.send('panel:open'),
   openSyntaxHelp: (html: string) => ipcRenderer.send('help:syntax', html),

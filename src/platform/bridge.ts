@@ -21,6 +21,11 @@ export interface DesktopSaveOptions {
   kind?: 'html' | 'md'
 }
 
+export interface DesktopPdfOptions {
+  suggestedName: string
+  html: string
+}
+
 export interface DesktopOpenedDocument {
   path: string
   name: string
@@ -42,6 +47,8 @@ export interface DesktopBridge {
   isDesktop: true
   openDocument(): Promise<DesktopOpenedDocument | null>
   saveFile(opts: DesktopSaveOptions): Promise<DesktopSavedFile | null>
+  /** 导出 PDF（主进程弹保存框并用隐藏窗口 printToPDF）；取消返回 null */
+  exportPdf(opts: DesktopPdfOptions): Promise<DesktopSavedFile | null>
   /** 在应用内浏览窗口打开外链 */
   openLink(url: string): void
   openServicePanel(): void

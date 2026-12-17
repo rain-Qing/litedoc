@@ -3,6 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
 import { startStaticServer, mimeOf } from '../shared/staticServer.mjs'
+import { PRINT_READY_SCRIPT } from '../src/core/pdfExport'
 
 const APP_ID = 'com.rainqing.litedoc'
 const APP_NAME = '轻文档 LiteDoc'
@@ -571,6 +572,57 @@ function registerIpc(): void {
       }
     },
   )
+
+  ipcMain.handle('doc:export-pdf', async (event, opts: unknown) => {
+    const payload = opts as { suggestedName?: unknown; html?: unknown } | null
+    if (!payload || typeof payload.html !== 'string' || !payload.html) return null
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const rawName = typeof payload.suggestedName === 'string' && payload.suggestedName.trim()
+      ? payload.suggestedName.trim()
+      : '未命名文档.pdf'
+    const ensureExt = (p: string) => (/\.pdf$/i.test(p) ? p : `${p}.pdf`)
+    const saveOptions = {
+      title: '导出 PDF',
+      defaultPath: ensureExt(rawName),
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    }
+    const res = win ? await dialog.showSaveDialog(win, saveOptions) : await dialog.showSaveDialog(saveOptions)
+    if (res.canceled || !res.filePath) return null
+    const target = ensureExt(res.filePath)
+    const tmpHtml = path.join(
+      app.getPath('temp'),
+      `litedoc-pdf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.html`,
+    )
+    let pdfWin: BrowserWindow | null = null
+    try {
+      await fs.promises.writeFile(tmpHtml, payload.html, 'utf8')
+      pdfWin = new BrowserWindow({
+        show: false,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      })
+      pdfWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      await pdfWin.loadFile(tmpHtml)
+      await pdfWin.webContents.executeJavaScript(PRINT_READY_SCRIPT).catch(() => {})
+      const pdf = await pdfWin.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        margins: { top: 0.55, bottom: 0.55, left: 0.5, right: 0.5 },
+        preferCSSPageSize: false,
+      })
+      await fs.promises.writeFile(target, pdf)
+      return { path: target, name: path.basename(target) }
+    } catch (err) {
+      console.error('[LiteDoc] 导出 PDF 失败：', err)
+      return null
+    } finally {
+      if (pdfWin && !pdfWin.isDestroyed()) pdfWin.destroy()
+      fs.promises.unlink(tmpHtml).catch(() => {})
+    }
+  })
 
   ipcMain.handle('doc:read-relative', async (_event, basePath: unknown, relPath: unknown) => {
     if (typeof basePath !== 'string' || typeof relPath !== 'string') return null

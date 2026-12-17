@@ -21,6 +21,7 @@ import { collectMediaUsage, mediaKindOfMime, type MediaKind } from '../core/medi
 import { embedExternalImages, hasExternalImage } from '../core/pasteImages'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { cropImageBlob, maxCropSide, normalizeCropInsets, widthAfterCrop } from '../core/imageCrop'
+import { pdfFileName } from '../core/pdfExport'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
 import {
@@ -765,6 +766,60 @@ async function exportMarkdownFile(): Promise<void> {
   } catch (err) {
     console.error('[LiteDoc] 导出 Markdown 失败：', err)
     window.alert('导出 Markdown 失败。')
+  }
+}
+
+/** 导出当前文档为 PDF：桌面版由主进程直接保存文件；网页版打开打印窗口，由用户选择“另存为 PDF” */
+async function exportPdfFile(): Promise<void> {
+  try {
+    const html = buildDocumentHtml()
+    const name = pdfFileName(fileName.value, docTitle.value)
+    const desktop = getDesktopBridge()
+    if (desktop) {
+      const saved = await desktop.exportPdf({ suggestedName: name, html })
+      if (saved) showPasteNotice(`已导出 PDF：${saved.name}`)
+      return
+    }
+    const printWin = window.open('', '_blank', 'width=920,height=760')
+    if (!printWin) {
+      window.alert('浏览器拦截了新窗口，请允许本站点弹出窗口后重试导出 PDF。')
+      return
+    }
+    printWin.document.open()
+    printWin.document.write(html)
+    printWin.document.close()
+    const triggerPrint = () => {
+      try {
+        printWin.focus()
+        printWin.print()
+      } catch (err) {
+        console.warn('[LiteDoc] 调用打印失败：', err)
+      }
+    }
+    const waitAndPrint = () => {
+      const doc = printWin.document
+      const images = Array.from(doc.images ?? [])
+      const pending = images
+        .filter((img) => !img.complete)
+        .map(
+          (img) =>
+            new Promise<void>((resolve) => {
+              img.addEventListener('load', () => resolve(), { once: true })
+              img.addEventListener('error', () => resolve(), { once: true })
+              window.setTimeout(resolve, 5000)
+            }),
+        )
+      const fonts = doc.fonts?.ready ?? Promise.resolve()
+      Promise.all([fonts, ...pending])
+        .then(() => window.setTimeout(triggerPrint, 300))
+        .catch(() => window.setTimeout(triggerPrint, 300))
+    }
+    if (printWin.document.readyState === 'complete') waitAndPrint()
+    else printWin.addEventListener('load', waitAndPrint, { once: true })
+    showPasteNotice('已打开打印窗口，请在打印对话框中选择“另存为 PDF”')
+  } catch (err) {
+    console.error('[LiteDoc] 导出 PDF 失败：', err)
+    window.alert('导出 PDF 失败，请重试。')
   }
 }
 
@@ -1605,6 +1660,7 @@ defineExpose({
   saveDocument,
   saveDocumentAs,
   exportMarkdownFile,
+  exportPdfFile,
   openDraftManager,
   outlineOpen,
   toggleOutline,
