@@ -172,13 +172,17 @@ export async function markdownToHtml(md: string, opts: MarkdownToHtmlOptions = {
 
 /* ------------------------- HTML → Markdown ------------------------- */
 
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+}
+
 const BLOCK_TAGS = new Set([
   'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'TABLE',
-  'HR', 'DIV', 'SECTION', 'ARTICLE', 'FIGURE', 'FIGCAPTION', 'AUDIO', 'VIDEO', 'TR', 'TD', 'TH',
+  'HR', 'DIV', 'SECTION', 'ARTICLE', 'FIGURE', 'FIGCAPTION', 'AUDIO', 'VIDEO', 'TR', 'TD', 'TH', 'SVG',
 ])
 
 function isBlockElement(el: Element): boolean {
-  return BLOCK_TAGS.has(el.tagName)
+  return BLOCK_TAGS.has(el.tagName.toUpperCase())
 }
 
 function wrapMarker(marker: string, inner: string): string {
@@ -207,7 +211,7 @@ function renderInlineNode(node: Node, pool: AssetPool): string {
   if (node.nodeType === 3) return node.textContent ?? ''
   if (node.nodeType !== 1) return ''
   const el = node as Element
-  switch (el.tagName) {
+  switch (el.tagName.toUpperCase()) {
     case 'BR':
       return '  \n'
     case 'STRONG':
@@ -222,8 +226,15 @@ function renderInlineNode(node: Node, pool: AssetPool): string {
     case 'DEL':
     case 'STRIKE':
       return wrapMarker('~~', renderInlineNodes(el, pool))
-    case 'MARK':
-      return `<mark>${renderInlineNodes(el, pool)}</mark>`
+    case 'MARK': {
+      const inner = renderInlineNodes(el, pool)
+      const color = el.getAttribute('data-color') || (el as HTMLElement).style?.backgroundColor || ''
+      if (color) {
+        const safe = escapeAttr(color)
+        return `<mark data-color="${safe}" style="background-color: ${safe}; color: inherit">${inner}</mark>`
+      }
+      return `<mark>${inner}</mark>`
+    }
     case 'CODE': {
       const t = el.textContent ?? ''
       if (!t) return ''
@@ -248,6 +259,8 @@ function renderInlineNode(node: Node, pool: AssetPool): string {
       return renderMedia('audio', el, pool)
     case 'VIDEO':
       return renderMedia('video', el, pool)
+    case 'SVG':
+      return el.outerHTML
     default:
       return renderInlineNodes(el, pool)
   }
@@ -340,7 +353,7 @@ function renderTable(el: Element, pool: AssetPool): string {
 }
 
 function renderBlock(el: Element, pool: AssetPool): string {
-  const tag = el.tagName
+  const tag = el.tagName.toUpperCase()
   const heading = /^H([1-6])$/.exec(tag)
   if (heading) return `${'#'.repeat(Number(heading[1]))} ${renderInlineNodes(el, pool).trim()}`
   switch (tag) {
@@ -373,6 +386,9 @@ function renderBlock(el: Element, pool: AssetPool): string {
       return renderMedia('video', el, pool)
     case 'IMG':
       return renderImage(el, pool)
+    case 'SVG':
+      // 块级涂鸦：原样保留内联 SVG
+      return el.outerHTML
     default: {
       if (el.querySelector('p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,table,hr,audio,video')) {
         return renderBlocks(el, pool)

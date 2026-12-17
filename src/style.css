@@ -204,3 +204,83 @@ body {
   font-size: 12px;
   text-align: right;
 }
+
+/* ---------------- 荧光笔色板 ---------------- */
+.hl-palette { display: inline-flex; gap: 3px; align-items: center; padding: 0 2px; }
+.toolbar button.swatch { width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.18); }
+.toolbar button.swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------------- 块级涂鸦（内联 SVG） ---------------- */
+.editor-content .ProseMirror svg.ld-sketch {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0.6em 0;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.editor-content .ProseMirror svg.ld-sketch.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------------- 对话框（图片打码 / 涂鸦） ---------------- */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 20, 20, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 20px;
+}
+.modal-card {
+  background: #fff;
+  color: var(--text);
+  border-radius: 12px;
+  padding: 18px 20px;
+  width: min(720px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+.modal-card h3 { margin: 0 0 6px; font-size: 16px; }
+.modal-card .hint { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.mask-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f4f4f2;
+}
+.mask-stage img { display: block; max-width: 100%; max-height: 60vh; user-select: none; }
+.mask-overlay { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.mask-rect { position: absolute; background: rgba(0, 0, 0, 0.86); pointer-events: none; }
+.mask-rect.draft { background: rgba(229, 72, 77, 0.35); border: 1px dashed #e5484d; box-sizing: border-box; }
+.modal-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.modal-actions .spacer { flex: 1; }
+.modal-actions button {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text);
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.modal-actions button:disabled { opacity: 0.45; cursor: default; }
+.modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.sketch-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 560px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.sketch-color { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.sketch-color input[type="color"] { width: 28px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; }

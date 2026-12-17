@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
@@ -13,6 +13,8 @@ import { DocImage } from '../core/extensions/image'
 import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
 import { Blink, SyntaxUnderline, Wave } from '../core/extensions/syntax'
+import { Sketch, SKETCH_VIEWBOX } from '../core/extensions/sketch'
+import { bakeMosaic, normalizeRect, type NormalizedRect } from '../core/masking'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
@@ -29,6 +31,7 @@ import {
 import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
 import { getDesktopBridge } from '../platform/bridge'
 import { DOMSerializer } from '@tiptap/pm/model'
+import { NodeSelection } from '@tiptap/pm/state'
 
 let pool = new AssetPool()
 const shellRef = ref<HTMLElement | null>(null)
@@ -65,7 +68,7 @@ const editor = useEditor({
       link: { openOnClick: false },
       underline: false,
     }),
-    Highlight,
+    Highlight.configure({ multicolor: true }),
     SyntaxUnderline,
     Wave,
     Blink,
@@ -77,6 +80,7 @@ const editor = useEditor({
     DocImage,
     Audio,
     Video,
+    Sketch,
   ],
   editorProps: {
     handleClick(_view, _pos, event) {
@@ -630,6 +634,282 @@ function onDragOverCapture(e: DragEvent) {
   if (types && Array.from(types).includes('Files')) e.preventDefault()
 }
 
+/* ---------------- 荧光笔 / 图片打码 / 块级涂鸦 ---------------- */
+
+const HIGHLIGHT_COLORS = [
+  { value: '#ffe58a', name: '黄色' },
+  { value: '#b8f2c9', name: '绿色' },
+  { value: '#bfe3ff', name: '蓝色' },
+  { value: '#ffd0e6', name: '粉色' },
+] as const
+
+function toggleHighlightColor(color: string) {
+  editor.value?.chain().focus().toggleHighlight({ color }).run()
+}
+
+/* ---- 图片打码 ---- */
+const maskOpen = ref(false)
+const maskSrc = ref('')
+const maskRects = ref<NormalizedRect[]>([])
+const draftRect = ref<NormalizedRect | null>(null)
+const maskApplying = ref(false)
+let maskTarget: { pos: number; src: string } | null = null
+let maskDragStart: { x: number; y: number; boxW: number; boxH: number } | null = null
+
+function rectStyle(r: NormalizedRect): Record<string, string> {
+  return { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }
+}
+
+function openMaskDialog() {
+  const ed = editor.value
+  if (!ed) return
+  const sel = ed.state.selection
+  if (!(sel instanceof NodeSelection) || sel.node.type.name !== 'image') {
+    window.alert('请先点击选中要打码的图片，再点击“打码”。')
+    return
+  }
+  const src = String(sel.node.attrs.src ?? '')
+  if (!src.startsWith('blob:') && !src.startsWith('data:')) {
+    window.alert('仅支持对已内嵌到文档中的本地图片打码。')
+    return
+  }
+  maskTarget = { pos: sel.from, src }
+  maskSrc.value = src
+  maskRects.value = []
+  draftRect.value = null
+  maskOpen.value = true
+}
+
+function closeMask() {
+  maskOpen.value = false
+  maskTarget = null
+  maskDragStart = null
+  draftRect.value = null
+}
+
+function maskPoint(e: PointerEvent): { x: number; y: number; boxW: number; boxH: number } | null {
+  const el = e.currentTarget as HTMLElement | null
+  if (!el) return null
+  const box = el.getBoundingClientRect()
+  if (!(box.width > 0) || !(box.height > 0)) return null
+  return {
+    x: Math.min(box.width, Math.max(0, e.clientX - box.left)),
+    y: Math.min(box.height, Math.max(0, e.clientY - box.top)),
+    boxW: box.width,
+    boxH: box.height,
+  }
+}
+
+function onMaskDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  const p = maskPoint(e)
+  if (!p) return
+  maskDragStart = p
+  draftRect.value = { x: p.x / p.boxW, y: p.y / p.boxH, w: 0, h: 0 }
+  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  e.preventDefault()
+}
+
+function onMaskMove(e: PointerEvent) {
+  if (!maskDragStart) return
+  const p = maskPoint(e)
+  if (!p) return
+  const s = maskDragStart
+  draftRect.value = {
+    x: Math.min(s.x, p.x) / s.boxW,
+    y: Math.min(s.y, p.y) / s.boxH,
+    w: Math.abs(p.x - s.x) / s.boxW,
+    h: Math.abs(p.y - s.y) / s.boxH,
+  }
+}
+
+function onMaskUp(e: PointerEvent) {
+  if (!maskDragStart) return
+  const p = maskPoint(e)
+  const s = maskDragStart
+  maskDragStart = null
+  draftRect.value = null
+  if (!p) return
+  const rect = normalizeRect(s.x, s.y, p.x, p.y, s.boxW, s.boxH)
+  if (rect) maskRects.value.push(rect)
+}
+
+function undoMaskRect() {
+  maskRects.value.pop()
+}
+
+function clearMaskRects() {
+  maskRects.value = []
+}
+
+async function sourceBlob(uri: string): Promise<Blob> {
+  if (uri.startsWith('blob:')) {
+    const id = pool.idOfBlobUrl(uri)
+    const asset = id ? pool.get(id) : undefined
+    if (!asset) throw new Error('资源不存在')
+    return new Blob([base64ToBytes(asset.base64) as unknown as BlobPart], { type: asset.mime })
+  }
+  if (uri.startsWith('data:')) {
+    const res = await fetch(uri)
+    return res.blob()
+  }
+  throw new Error('不支持的图片地址')
+}
+
+async function applyMask() {
+  if (!maskTarget || !maskRects.value.length || maskApplying.value) return
+  const target = maskTarget
+  const rects = maskRects.value.slice()
+  maskApplying.value = true
+  try {
+    const source = await sourceBlob(target.src)
+    const baked = await bakeMosaic(source, rects)
+    const asset = await pool.addBlob(baked)
+    const ed = editor.value
+    if (!ed) throw new Error('编辑器不可用')
+    const node = ed.state.doc.nodeAt(target.pos)
+    if (!node || node.type.name !== 'image') throw new Error('图片位置已变化')
+    // 新字节作为新的内容寻址资源替换图片 src；导出时旧资源因不再被引用会被过滤掉
+    const tr = ed.state.tr.setNodeMarkup(target.pos, undefined, { ...node.attrs, src: asset.blobUrl })
+    ed.view.dispatch(tr)
+    closeMask()
+  } catch (err) {
+    console.error('[LiteDoc] 图片打码失败：', err)
+    window.alert('打码失败：无法处理该图片（请重试或重新插入图片）。')
+  } finally {
+    maskApplying.value = false
+  }
+}
+
+/* ---- 块级涂鸦 ---- */
+const SKETCH_W = 400
+const SKETCH_H = 240
+const sketchOpen = ref(false)
+const sketchCanvas = ref<HTMLCanvasElement | null>(null)
+const sketchColor = ref('#1f2328')
+const sketchHasStrokes = ref(false)
+interface SketchStroke {
+  color: string
+  width: number
+  points: Array<{ x: number; y: number }>
+}
+let sketchStrokes: SketchStroke[] = []
+let sketchCurrent: SketchStroke | null = null
+
+function redrawSketch() {
+  const canvas = sketchCanvas.value
+  if (!canvas) return
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, SKETCH_W, SKETCH_H)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, SKETCH_W, SKETCH_H)
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  const draw = (s: SketchStroke) => {
+    if (!s.points.length) return
+    ctx.strokeStyle = s.color
+    ctx.lineWidth = s.width
+    ctx.beginPath()
+    ctx.moveTo(s.points[0].x, s.points[0].y)
+    for (let i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x, s.points[i].y)
+    if (s.points.length === 1) ctx.lineTo(s.points[0].x + 0.01, s.points[0].y)
+    ctx.stroke()
+  }
+  for (const s of sketchStrokes) draw(s)
+  if (sketchCurrent) draw(sketchCurrent)
+}
+
+function openSketchDialog() {
+  sketchStrokes = []
+  sketchCurrent = null
+  sketchHasStrokes.value = false
+  sketchOpen.value = true
+  void nextTick(() => redrawSketch())
+}
+
+function closeSketchDialog() {
+  sketchOpen.value = false
+  sketchStrokes = []
+  sketchCurrent = null
+  sketchHasStrokes.value = false
+}
+
+function sketchPoint(e: PointerEvent): { x: number; y: number } | null {
+  const canvas = sketchCanvas.value
+  if (!canvas) return null
+  const box = canvas.getBoundingClientRect()
+  if (!(box.width > 0) || !(box.height > 0)) return null
+  return {
+    x: Math.min(SKETCH_W, Math.max(0, ((e.clientX - box.left) / box.width) * SKETCH_W)),
+    y: Math.min(SKETCH_H, Math.max(0, ((e.clientY - box.top) / box.height) * SKETCH_H)),
+  }
+}
+
+function onSketchDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  const p = sketchPoint(e)
+  if (!p) return
+  sketchCurrent = { color: sketchColor.value, width: 3, points: [p] }
+  sketchStrokes.push(sketchCurrent)
+  sketchHasStrokes.value = true
+  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  e.preventDefault()
+  redrawSketch()
+}
+
+function onSketchMove(e: PointerEvent) {
+  if (!sketchCurrent) return
+  const p = sketchPoint(e)
+  if (!p) return
+  sketchCurrent.points.push(p)
+  redrawSketch()
+}
+
+function onSketchUp() {
+  sketchCurrent = null
+}
+
+function undoSketchStroke() {
+  sketchStrokes.pop()
+  sketchHasStrokes.value = sketchStrokes.length > 0
+  redrawSketch()
+}
+
+function clearSketch() {
+  sketchStrokes = []
+  sketchCurrent = null
+  sketchHasStrokes.value = false
+  redrawSketch()
+}
+
+function buildPathD(points: Array<{ x: number; y: number }>): string {
+  if (!points.length) return ''
+  const f = (n: number) => Math.round(n * 10) / 10
+  const d = `M ${f(points[0].x)} ${f(points[0].y)}`
+  if (points.length === 1) return `${d} l 0.01 0`
+  let out = d
+  for (let i = 1; i < points.length; i++) out += ` L ${f(points[i].x)} ${f(points[i].y)}`
+  return out
+}
+
+function insertSketch() {
+  const ed = editor.value
+  if (!ed) return
+  const strokes = sketchStrokes
+    .map((s) => ({ d: buildPathD(s.points), color: s.color, width: s.width }))
+    .filter((s) => s.d)
+  if (!strokes.length) return
+  ed.chain()
+    .focus()
+    .insertContent({
+      type: 'sketch',
+      attrs: { viewBox: SKETCH_VIEWBOX, paths: JSON.stringify(strokes) },
+    })
+    .run()
+  closeSketchDialog()
+}
+
 watch(
   docTitle,
   () => {
@@ -729,7 +1009,18 @@ defineExpose({
       <button :class="{ on: editor.isActive('underline') }" title="下划线（也可输入 ++文字++）" @click="editor.chain().focus().toggleUnderline().run()"><u>U</u></button>
       <button :class="{ on: editor.isActive('strike') }" title="删除线（也可输入 ~~文字~~）" @click="editor.chain().focus().toggleStrike().run()"><s>S</s></button>
       <button :class="{ on: editor.isActive('code') }" title="行内代码" @click="editor.chain().focus().toggleCode().run()">&lt;/&gt;</button>
-      <button :class="{ on: editor.isActive('highlight') }" title="高亮（也可输入 ==文字==）" @click="editor.chain().focus().toggleHighlight().run()">高亮</button>
+      <button :class="{ on: editor.isActive('highlight') && !editor.getAttributes('highlight').color }" title="高亮（也可输入 ==文字==）" @click="editor.chain().focus().toggleHighlight().run()">高亮</button>
+      <span class="hl-palette">
+        <button
+          v-for="c in HIGHLIGHT_COLORS"
+          :key="c.value"
+          class="swatch"
+          :class="{ on: editor.isActive('highlight', { color: c.value }) }"
+          :style="{ backgroundColor: c.value }"
+          :title="`荧光笔：${c.name}`"
+          @click="toggleHighlightColor(c.value)"
+        />
+      </span>
       <button :class="{ on: editor.isActive('wave') }" title="波浪线（也可输入 %%文字%%）" @click="editor.chain().focus().toggleMark('wave').run()">波浪线</button>
       <button :class="{ on: editor.isActive('blink') }" title="闪烁（也可输入 !!文字!!）" @click="editor.chain().focus().toggleMark('blink').run()">闪烁</button>
       <button :class="{ on: editor.isActive('link') }" title="链接" @click="setLink">链接</button>
@@ -745,9 +1036,65 @@ defineExpose({
       <button title="插入图片（也可粘贴或拖入）" @click="imageInput?.click()">图片</button>
       <button title="插入音频" @click="audioInput?.click()">音频</button>
       <button title="插入视频" @click="videoInput?.click()">视频</button>
+      <button title="对选中的图片打码（先点击选中图片）" @click="openMaskDialog">打码</button>
+      <button title="插入块级涂鸦（内联 SVG）" @click="openSketchDialog">涂鸦</button>
     </div>
 
     <EditorContent class="editor-content" :editor="editor" />
+
+    <div v-if="maskOpen" class="modal-mask" @click.self="closeMask">
+      <div class="modal-card">
+        <h3>图片打码</h3>
+        <p class="hint">在图片上按住拖动框选要打码的区域（可框选多处），应用后马赛克会写入图片像素，不可撤销。</p>
+        <div class="mask-stage">
+          <img :src="maskSrc" alt="打码预览" draggable="false" @dragstart.prevent />
+          <div
+            class="mask-overlay"
+            @pointerdown="onMaskDown"
+            @pointermove="onMaskMove"
+            @pointerup="onMaskUp"
+            @pointercancel="onMaskUp"
+          >
+            <div v-for="(r, i) in maskRects" :key="i" class="mask-rect" :style="rectStyle(r)" />
+            <div v-if="draftRect" class="mask-rect draft" :style="rectStyle(draftRect)" />
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button :disabled="!maskRects.length" @click="undoMaskRect">撤销上一块</button>
+          <button :disabled="!maskRects.length" @click="clearMaskRects">清空</button>
+          <span class="spacer" />
+          <button @click="closeMask">取消</button>
+          <button class="primary" :disabled="!maskRects.length || maskApplying" @click="applyMask">
+            {{ maskApplying ? '处理中…' : '应用打码' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="sketchOpen" class="modal-mask" @click.self="closeSketchDialog">
+      <div class="modal-card">
+        <h3>块级涂鸦</h3>
+        <p class="hint">在画布上按住拖动绘制，插入后为内联 SVG（矢量、可缩放）。</p>
+        <canvas
+          ref="sketchCanvas"
+          class="sketch-canvas"
+          :width="SKETCH_W"
+          :height="SKETCH_H"
+          @pointerdown="onSketchDown"
+          @pointermove="onSketchMove"
+          @pointerup="onSketchUp"
+          @pointercancel="onSketchUp"
+        />
+        <div class="modal-actions">
+          <label class="sketch-color">颜色 <input v-model="sketchColor" type="color" /></label>
+          <button :disabled="!sketchHasStrokes" @click="undoSketchStroke">撤销一笔</button>
+          <button :disabled="!sketchHasStrokes" @click="clearSketch">清空</button>
+          <span class="spacer" />
+          <button @click="closeSketchDialog">取消</button>
+          <button class="primary" :disabled="!sketchHasStrokes" @click="insertSketch">插入涂鸦</button>
+        </div>
+      </div>
+    </div>
 
     <input ref="imageInput" type="file" accept="image/*" multiple hidden @change="onFilePicked" />
     <input ref="audioInput" type="file" accept="audio/*" multiple hidden @change="onFilePicked" />

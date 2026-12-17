@@ -14,6 +14,8 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc img{max-width:100%;height:auto;border-radius:4px}
 .ld-doc video{max-width:100%;height:auto;border-radius:6px;display:block;margin:.6em 0;background:#000}
 .ld-doc audio{width:100%;margin:.6em 0}
+.ld-doc svg.ld-sketch{max-width:100%;height:auto;display:block;margin:.6em 0}
+.ld-doc svg.ld-sketch path{fill:none;stroke-linecap:round;stroke-linejoin:round}
 .ld-doc blockquote{margin:.8em 0;padding:2px 14px;border-left:3px solid var(--ld-quote);color:var(--ld-muted)}
 .ld-doc code{background:var(--ld-code-bg);padding:1px 5px;border-radius:4px;font-size:.9em}
 .ld-doc pre{background:#1f2328;color:#e6e6e6;padding:12px 14px;border-radius:8px;overflow-x:auto}
