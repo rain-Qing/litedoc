@@ -1,6 +1,6 @@
 /** 导出文档时内联的阅读样式（导出为单文件 HTML，不依赖外部资源） */
 export const READING_CSS = `
-:root{color-scheme:light dark;--ld-bg:#ffffff;--ld-text:#1f2328;--ld-muted:#6b7280;--ld-line:#e5e5e0;--ld-code-bg:#f2f2ef;--ld-quote:#d97706}
+:root{color-scheme:light dark;--ld-bg:#ffffff;--ld-text:#1f2328;--ld-muted:#6b7280;--ld-line:#e5e5e0;--ld-code-bg:#f2f2ef;--ld-quote:#d97706;--ld-sand:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.62' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='72' height='72' filter='url(%23n)' opacity='0.62'/%3E%3C/svg%3E")}
 @media (prefers-color-scheme:dark){:root{--ld-bg:#16181c;--ld-text:#e6e6e6;--ld-muted:#9ca3af;--ld-line:#30343b;--ld-code-bg:#23272e;--ld-quote:#f0a93b}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:16px}
@@ -33,7 +33,7 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc ul[data-type="taskList"] li>div>p{margin:0}
 .ld-doc ul[data-type="taskList"] li[data-checked="true"]>div>p{color:var(--ld-muted);text-decoration:line-through}
 .ld-doc .ld-wave{text-decoration:underline wavy #e5484d;text-underline-offset:3px}
-.ld-doc .ld-mask{background:#1f2328;color:transparent;border-radius:3px;padding:0 2px;cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.ld-doc .ld-mask{background-color:#aeaca4;background-image:var(--ld-sand),radial-gradient(circle at 2px 3px,rgba(255,255,255,.42) 0 .7px,transparent 1.3px),radial-gradient(circle at 6px 5px,rgba(50,48,42,.32) 0 .8px,transparent 1.4px);background-size:72px 72px,7px 7px,11px 11px;background-position:0 0,0 0,3px 4px;box-shadow:inset 0 0 0 1px rgba(120,118,110,.28);color:transparent;border-radius:3px;padding:0 3px;cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .ld-doc .ld-mask.revealed,.ld-doc .ld-mask[data-revealed="true"]{background:transparent;color:inherit}
 .ld-doc .ld-blink{color:#e5484d;animation:ld-blink 1s ease-in-out infinite}
 @keyframes ld-blink{0%,100%{opacity:1}50%{opacity:.2}}
