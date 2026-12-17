@@ -45,6 +45,8 @@ export interface DesktopBridge {
   /** 在应用内浏览窗口打开外链 */
   openLink(url: string): void
   openServicePanel(): void
+  /** 在独立窗口打开语法说明（传入完整 HTML） */
+  openSyntaxHelp(html: string): void
   /** 用系统默认浏览器打开 http(s) 地址 */
   openExternal(url: string): void
   getServiceStatus(): Promise<DesktopServiceStatus>

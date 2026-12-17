@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import RichEditor from './editor/RichEditor.vue'
+import SyntaxHelpButton from './help/SyntaxHelpButton.vue'
 import { getDesktopBridge, type DesktopServiceStatus } from './platform/bridge'
 
 const editorRef = ref<InstanceType<typeof RichEditor> | null>(null)
@@ -71,4 +72,5 @@ onBeforeUnmount(() => {
   <main class="page">
     <RichEditor ref="editorRef" />
   </main>
+  <SyntaxHelpButton />
 </template>

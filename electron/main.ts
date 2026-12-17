@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS: Settings = {
 let settings: Settings = { ...DEFAULT_SETTINGS }
 let mainWindow: BrowserWindow | null = null
 let panelWindow: BrowserWindow | null = null
+let helpWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let server: ServerHandle | null = null
 let serviceError: string | null = null
@@ -409,6 +410,37 @@ function openPanel(): void {
   void panelWindow.loadFile(path.join(__dirname, 'panel.html'))
 }
 
+/** 语法说明窗口：内容由渲染进程生成 HTML 后经 IPC 传入，独立窗口展示 */
+function openSyntaxHelp(html: string): void {
+  if (helpWindow && !helpWindow.isDestroyed()) {
+    helpWindow.show()
+    helpWindow.focus()
+    return
+  }
+  helpWindow = new BrowserWindow({
+    width: 860,
+    height: 840,
+    minWidth: 480,
+    minHeight: 420,
+    title: '轻文档 · 语法说明',
+    icon: assetPath('icon.png'),
+    backgroundColor: '#f5f6f8',
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  helpWindow.setMenuBarVisibility(false)
+  helpWindow.once('ready-to-show', () => helpWindow?.show())
+  helpWindow.on('closed', () => {
+    helpWindow = null
+  })
+  void helpWindow.loadURL('data:text/html;charset=UTF-8,' + encodeURIComponent(html))
+}
+
 /** 应用内浏览窗口：加载外链，页面顶部由 browser-preload 注入“用默认浏览器打开”工具条 */
 function openLink(rawUrl: string): void {
   let u: URL
@@ -572,6 +604,9 @@ function registerIpc(): void {
   ipcMain.handle('service:restart', () => restartService())
   ipcMain.handle('service:set-port', (_event, port: unknown) => setServicePort(port))
   ipcMain.on('panel:open', () => openPanel())
+  ipcMain.on('help:syntax', (_event, html: unknown) => {
+    if (typeof html === 'string' && html) openSyntaxHelp(html)
+  })
   ipcMain.handle('panel:get-state', () => appState())
   ipcMain.handle('settings:set', (_event, patch: Partial<Settings>) => {
     if (patch && typeof patch === 'object') updateSettings(patch)

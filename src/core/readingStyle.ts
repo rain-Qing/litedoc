@@ -25,9 +25,13 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc table{border-collapse:collapse;width:100%;margin:.8em 0}
 .ld-doc td,.ld-doc th{border:1px solid var(--ld-line);padding:6px 8px;vertical-align:top}
 .ld-doc th{background:rgba(127,127,127,.08);font-weight:600}
-.ld-doc ul[data-type="taskList"]{list-style:none;padding-left:0}
-.ld-doc ul[data-type="taskList"] li{display:flex;gap:6px;align-items:flex-start}
-.ld-doc ul[data-type="taskList"] li>label{flex:0 0 auto;margin-top:.35em}
+.ld-doc ul[data-type="taskList"]{list-style:none;padding-left:0;margin:.5em 0}
+.ld-doc ul[data-type="taskList"] li{display:flex;gap:8px;align-items:flex-start}
+.ld-doc ul[data-type="taskList"] li>label{flex:0 0 auto;display:flex;align-items:center;height:1.75em}
+.ld-doc ul[data-type="taskList"] li>label input[type="checkbox"]{margin:0;width:15px;height:15px}
+.ld-doc ul[data-type="taskList"] li>div{flex:1 1 auto;min-width:0}
+.ld-doc ul[data-type="taskList"] li>div>p{margin:0}
+.ld-doc ul[data-type="taskList"] li[data-checked="true"]>div>p{color:var(--ld-muted);text-decoration:line-through}
 .ld-doc .ld-wave{text-decoration:underline wavy #e5484d;text-underline-offset:3px}
 .ld-doc .ld-blink{animation:ld-blink 1.2s steps(2,start) infinite}
 @keyframes ld-blink{to{visibility:hidden}}

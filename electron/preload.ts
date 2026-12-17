@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('litedoc', {
   saveFile: (opts: unknown) => ipcRenderer.invoke('doc:save', opts),
   openLink: (url: string) => ipcRenderer.send('link:open', url),
   openServicePanel: () => ipcRenderer.send('panel:open'),
+  openSyntaxHelp: (html: string) => ipcRenderer.send('help:syntax', html),
   openExternal: (url: string) => ipcRenderer.send('app:open-external', url),
   getServiceStatus: () => ipcRenderer.invoke('service:status'),
   startService: () => ipcRenderer.invoke('service:start'),
