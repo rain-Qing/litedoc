@@ -11,8 +11,94 @@ export interface MarkdownToHtmlOptions {
   resolveImage?: (src: string) => Promise<string | null> | string | null
 }
 
+interface ExtMarker {
+  name: string
+  marker: string
+  tag: string
+  attrs?: Array<[string, string]>
+}
+
+/** 自定义扩展语法标记：==高亮== / ++下划线++ / %%波浪线%% / !!闪烁!!（~~删除线~~ 由 markdown-it 内置规则处理） */
+const EXT_MARKERS: ExtMarker[] = [
+  { name: 'ld_mark', marker: '==', tag: 'mark' },
+  { name: 'ld_underline', marker: '++', tag: 'u' },
+  { name: 'ld_wave', marker: '%%', tag: 'span', attrs: [['class', 'ld-wave']] },
+  { name: 'ld_blink', marker: '!!', tag: 'span', attrs: [['class', 'ld-blink']] },
+]
+
+/**
+ * 为 markdown-it 注册双字符包裹标记（沿用内置删除线同款的 delimiter 配对机制）：
+ * 词法阶段把成对标记记为普通文本占位符并挂到 state.delimiters，postProcess 阶段再把配对的占位符改写成 mark/u/span 标签。
+ * 这样可与内置的强调、链接、删除线等规则正常嵌套，不会打乱 token 与 tokens_meta 的对应关系。
+ */
+function registerMarkerRules(md: InstanceType<typeof MarkdownIt>): void {
+  for (const def of EXT_MARKERS) {
+    const ch = def.marker.charCodeAt(0)
+
+    md.inline.ruler.before('emphasis', def.name, (state: any, silent: boolean) => {
+      if (silent) return false
+      const start: number = state.pos
+      if (state.src.charCodeAt(start) !== ch) return false
+      const scanned = state.scanDelims(state.pos, true)
+      let len = scanned.length
+      if (len < 2) return false
+      let token
+      if (len % 2) {
+        token = state.push('text', '', 0)
+        token.content = def.marker[0]
+        len--
+      }
+      for (let i = 0; i < len; i += 2) {
+        token = state.push('text', '', 0)
+        token.content = def.marker
+        state.delimiters.push({
+          marker: ch,
+          length: 0,
+          token: state.tokens.length - 1,
+          end: -1,
+          open: scanned.can_open,
+          close: scanned.can_close,
+        })
+      }
+      state.pos += scanned.length
+      return true
+    })
+
+    const postProcess = (state: any, delimiters: any[]) => {
+      for (let i = 0; i < delimiters.length; i++) {
+        const startDelim = delimiters[i]
+        if (startDelim.marker !== ch || startDelim.end === -1) continue
+        const endDelim = delimiters[startDelim.end]
+        const open = state.tokens[startDelim.token]
+        open.type = `${def.name}_open`
+        open.tag = def.tag
+        open.nesting = 1
+        open.markup = def.marker
+        open.content = ''
+        if (def.attrs) open.attrs = def.attrs.map(([k, v]) => [k, v])
+        const close = state.tokens[endDelim.token]
+        close.type = `${def.name}_close`
+        close.tag = def.tag
+        close.nesting = -1
+        close.markup = def.marker
+        close.content = ''
+      }
+    }
+
+    md.inline.ruler2.before('emphasis', def.name, (state: any) => {
+      postProcess(state, state.delimiters)
+      for (let curr = 0; curr < state.tokens_meta.length; curr++) {
+        const delimiters = state.tokens_meta[curr]?.delimiters
+        if (delimiters) postProcess(state, delimiters)
+      }
+    })
+  }
+}
+
 function createMd() {
-  return new MarkdownIt({ html: true, linkify: true, breaks: false })
+  const md = new MarkdownIt({ html: true, linkify: true, breaks: false })
+  registerMarkerRules(md)
+  return md
 }
 
 const DROP_TAGS = 'script,style,iframe,object,embed,link,meta,base,form,noscript,template'
@@ -151,6 +237,13 @@ function renderInlineNode(node: Node, pool: AssetPool): string {
     }
     case 'IMG':
       return renderImage(el, pool)
+    case 'SPAN': {
+      const classes = (el.getAttribute('class') ?? '').split(/\s+/)
+      const inner = renderInlineNodes(el, pool)
+      if (classes.includes('ld-wave')) return wrapMarker('%%', inner)
+      if (classes.includes('ld-blink')) return wrapMarker('!!', inner)
+      return inner
+    }
     case 'AUDIO':
       return renderMedia('audio', el, pool)
     case 'VIDEO':

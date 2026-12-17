@@ -42,6 +42,26 @@ describe('markdownToHtml', () => {
     expect(list.content?.[1]?.attrs?.checked).toBe(true)
   })
 
+  it('自定义扩展语法：==高亮== / ++下划线++ / ~~删除线~~ / %%波浪线%% / !!闪烁!!', async () => {
+    const md = [
+      '==高亮== ++下划线++ ~~删除~~ %%波浪%% !!闪烁!!',
+      '',
+      '==**粗高**== 与 %%[链](https://e.com)%%',
+      '',
+      '不成立：== 空格 == 与 ++未闭合',
+    ].join('\n')
+    const html = await markdownToHtml(md)
+    expect(html).toContain('<mark>高亮</mark>')
+    expect(html).toContain('<u>下划线</u>')
+    expect(html).toContain('<s>删除</s>')
+    expect(html).toContain('<span class="ld-wave">波浪</span>')
+    expect(html).toContain('<span class="ld-blink">闪烁</span>')
+    expect(html).toContain('<mark><strong>粗高</strong></mark>')
+    expect(html).toContain('<span class="ld-wave"><a href="https://e.com">链</a></span>')
+    expect(html).toContain('== 空格 ==')
+    expect(html).toContain('++未闭合')
+  })
+
   it('清洗脚本、事件属性与 javascript: 链接', async () => {
     // 不用 <iframe> 作为样例：happy-dom 解析到 iframe 时会向控制台输出“iframe 加载被禁用”的错误（真实浏览器 DOMParser 为惰性解析，无此问题）
     const md =
@@ -79,6 +99,19 @@ describe('htmlToMarkdown', () => {
       '<h1>标题</h1><p>正文 <strong>粗</strong> <em>斜</em> <s>删</s> <code>x</code> <mark>高亮</mark> <u>下划线</u> <a href="https://e.com">链</a></p>'
     const md = htmlToMarkdown(html, pool)
     expect(md).toBe('# 标题\n\n正文 **粗** *斜* ~~删~~ `x` <mark>高亮</mark> <u>下划线</u> [链](https://e.com)\n')
+  })
+
+  it('自定义语法导出：波浪线/闪烁输出原标记，高亮/下划线降级为 HTML 标签，并可再导回', async () => {
+    const pool = new AssetPool()
+    const html =
+      '<p><mark>高</mark> <u>下</u> <span class="ld-wave">波</span> <span class="ld-blink">闪</span></p>'
+    const md = htmlToMarkdown(html, pool)
+    expect(md).toBe('<mark>高</mark> <u>下</u> %%波%% !!闪!!\n')
+    const back = await markdownToHtml(md)
+    expect(back).toContain('<mark>高</mark>')
+    expect(back).toContain('<u>下</u>')
+    expect(back).toContain('<span class="ld-wave">波</span>')
+    expect(back).toContain('<span class="ld-blink">闪</span>')
   })
 
   it('有序/无序/嵌套/任务列表', () => {

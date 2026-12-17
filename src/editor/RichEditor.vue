@@ -12,6 +12,7 @@ import { AssetPool, base64ToBytes } from '../core/assetPool'
 import { DocImage } from '../core/extensions/image'
 import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
+import { Blink, SyntaxUnderline, Wave } from '../core/extensions/syntax'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
@@ -57,13 +58,17 @@ const editor = useEditor({
   content: `
     <h1>未命名文档</h1>
     <p>直接开始写作。输入 <code># </code> 创建标题、<code>**加粗**</code>、<code>- </code> 列表，或选中文字使用上方工具栏。图片支持粘贴或拖入，音视频用工具栏按钮插入。</p>
-    <p><mark>高亮</mark>、<u>下划线</u>、<s>删除线</s> 都已可用。</p>
+    <p>扩展语法输入即生效：<code>==高亮==</code>、<code>++下划线++</code>、<code>~~删除线~~</code>、<code>%%波浪线%%</code>、<code>!!闪烁!!</code>。</p>
   `,
   extensions: [
     StarterKit.configure({
       link: { openOnClick: false },
+      underline: false,
     }),
     Highlight,
+    SyntaxUnderline,
+    Wave,
+    Blink,
     Placeholder.configure({ placeholder: '开始写作…' }),
     CharacterCount,
     TableKit.configure({ table: { resizable: true } }),
@@ -721,10 +726,12 @@ defineExpose({
       <span class="sep" />
       <button :class="{ on: editor.isActive('bold') }" title="加粗" @click="editor.chain().focus().toggleBold().run()"><b>B</b></button>
       <button :class="{ on: editor.isActive('italic') }" title="斜体" @click="editor.chain().focus().toggleItalic().run()"><i>I</i></button>
-      <button :class="{ on: editor.isActive('underline') }" title="下划线" @click="editor.chain().focus().toggleUnderline().run()"><u>U</u></button>
-      <button :class="{ on: editor.isActive('strike') }" title="删除线" @click="editor.chain().focus().toggleStrike().run()"><s>S</s></button>
+      <button :class="{ on: editor.isActive('underline') }" title="下划线（也可输入 ++文字++）" @click="editor.chain().focus().toggleUnderline().run()"><u>U</u></button>
+      <button :class="{ on: editor.isActive('strike') }" title="删除线（也可输入 ~~文字~~）" @click="editor.chain().focus().toggleStrike().run()"><s>S</s></button>
       <button :class="{ on: editor.isActive('code') }" title="行内代码" @click="editor.chain().focus().toggleCode().run()">&lt;/&gt;</button>
-      <button :class="{ on: editor.isActive('highlight') }" title="高亮" @click="editor.chain().focus().toggleHighlight().run()">高亮</button>
+      <button :class="{ on: editor.isActive('highlight') }" title="高亮（也可输入 ==文字==）" @click="editor.chain().focus().toggleHighlight().run()">高亮</button>
+      <button :class="{ on: editor.isActive('wave') }" title="波浪线（也可输入 %%文字%%）" @click="editor.chain().focus().toggleMark('wave').run()">波浪线</button>
+      <button :class="{ on: editor.isActive('blink') }" title="闪烁（也可输入 !!文字!!）" @click="editor.chain().focus().toggleMark('blink').run()">闪烁</button>
       <button :class="{ on: editor.isActive('link') }" title="链接" @click="setLink">链接</button>
       <span class="sep" />
       <button :class="{ on: editor.isActive('bulletList') }" title="无序列表" @click="editor.chain().focus().toggleBulletList().run()">• 列表</button>
