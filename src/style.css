@@ -542,3 +542,78 @@ body {
   background: #f59e0b;
   color: #fff;
 }
+/* ---------------- 资源面板 ---------------- */
+.resource-card { width: min(640px, 94vw); }
+.resource-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 8px 0 10px;
+}
+.resource-summary .spacer { flex: 1; }
+.resource-summary button {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.resource-summary button.danger { color: #b91c1c; border-color: #fecaca; }
+.resource-summary button.danger:hover:not(:disabled) { background: #fef2f2; }
+.resource-summary button:disabled { opacity: 0.45; cursor: default; }
+.resource-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
+.resource-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafaf8;
+}
+.resource-thumb {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #f1f1ee;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--muted);
+}
+.resource-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.resource-info { flex: 1; min-width: 0; }
+.resource-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-id { font-weight: 400; color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+.resource-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.resource-badge {
+  flex: none;
+  font-size: 11px;
+  color: #15803d;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.resource-badge.unused { color: #8a4b00; background: #fdebd0; border-color: #f3d3a3; }
+.resource-item button {
+  flex: none;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.resource-item button.danger { color: #b91c1c; border-color: #fecaca; }
+.resource-item button.danger:hover { background: #fef2f2; }

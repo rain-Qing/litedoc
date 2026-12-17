@@ -125,6 +125,26 @@ export class AssetPool {
     return a ? `data:${a.mime};base64,${a.base64}` : null
   }
 
+  /** 释放单个资源并撤销其 blob URL */
+  remove(id: string): boolean {
+    const asset = this.assets.get(id)
+    if (!asset) return false
+    if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(asset.blobUrl)
+    this.assets.delete(id)
+    this.blobToId.delete(asset.blobUrl)
+    return true
+  }
+
+  /** 删除所有不在 usedIds 中的资源，返回被删除的 id 列表 */
+  deleteUnused(usedIds: Iterable<string>): string[] {
+    const used = new Set(usedIds)
+    const removed: string[] = []
+    for (const id of Array.from(this.assets.keys())) {
+      if (!used.has(id) && this.remove(id)) removed.push(id)
+    }
+    return removed
+  }
+
   /** 释放所有 blob URL（文档关闭时调用） */
   dispose(): void {
     if (typeof URL.revokeObjectURL === 'function') {

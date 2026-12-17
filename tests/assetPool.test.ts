@@ -75,6 +75,17 @@ describe('AssetPool', () => {
     expect(await pool.addBlob(new Blob([bytes]))).toBeDefined()
   })
 
+  it('deleteUnused 只删除未引用资源并解除 blob 映射', async () => {
+    const pool = new AssetPool()
+    const a = await pool.addBase64('image/png', HELLO_B64)
+    const b = await pool.addBase64('audio/mpeg', HELLO_B64)
+    const removed = pool.deleteUnused([a.id])
+    expect(removed).toEqual([b.id])
+    expect(pool.size).toBe(1)
+    expect(pool.idOfBlobUrl(b.blobUrl)).toBeNull()
+    expect(pool.srcToDataUri(a.blobUrl)).toBe(PNG_URI)
+  })
+
   it('dispose 后清空', async () => {
     const pool = new AssetPool()
     await pool.addDataUri(PNG_URI)

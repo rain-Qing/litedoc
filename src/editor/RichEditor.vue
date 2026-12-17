@@ -17,6 +17,7 @@ import { Sketch, SKETCH_VIEWBOX } from '../core/extensions/sketch'
 import { SearchHighlight, setSearchHighlights } from '../core/extensions/search'
 import { findMatches } from '../core/search'
 import { computeDocStats, extractOutline, type DocStats, type OutlineEntry } from '../core/editorMeta'
+import { collectMediaUsage, mediaKindOfMime, type MediaKind } from '../core/mediaUsage'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
@@ -133,6 +134,21 @@ const outlineEntries = ref<OutlineEntry[]>([])
 const activeOutlinePos = ref(-1)
 const docStats = ref<DocStats>({ chars: 0, selectedChars: 0, paragraphs: 0 })
 
+/* ---------------- 资源面板状态 ---------------- */
+interface ResourceItem {
+  id: string
+  mime: string
+  kind: MediaKind
+  size: number
+  blobUrl: string
+  usage: number
+}
+const resourcePanelOpen = ref(false)
+const resourceItems = ref<ResourceItem[]>([])
+const resourceTotalBytes = computed(() => resourceItems.value.reduce((sum, r) => sum + r.size, 0))
+const unusedResourceCount = computed(() => resourceItems.value.filter((r) => r.usage === 0).length)
+const referencedResourceCount = computed(() => resourceItems.value.filter((r) => r.usage > 0).length)
+
 function saveActiveDraftId() {
   try {
     localStorage.setItem(ACTIVE_DRAFT_KEY, activeDraftId)
@@ -222,6 +238,7 @@ const editor = useEditor({
     markDirty()
     if (searchOpen.value) refreshSearch(false)
     refreshEditorMeta()
+    if (resourcePanelOpen.value) refreshResources()
   },
 })
 
@@ -385,6 +402,7 @@ async function loadDraftRecord(draft: DraftRecord) {
   }
   replacePool(nextPool)
   closeSearchPanel()
+  closeResourcePanel()
   refreshEditorMeta()
   fileHandle = null
   desktopPath = null
@@ -434,6 +452,7 @@ function resetBlankDocument() {
   }
   replacePool(nextPool)
   closeSearchPanel()
+  closeResourcePanel()
   refreshEditorMeta()
   fileHandle = null
   desktopPath = null
@@ -476,6 +495,7 @@ async function openFromFile(file: File, handle: FileSystemFileHandle | null, dPa
   }
   replacePool(nextPool)
   closeSearchPanel()
+  closeResourcePanel()
   refreshEditorMeta()
   fileHandle = handle
   desktopPath = dPath
@@ -555,6 +575,7 @@ async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = [], dP
   }
   replacePool(nextPool)
   closeSearchPanel()
+  closeResourcePanel()
   refreshEditorMeta()
   fileHandle = null
   desktopPath = dPath
@@ -705,6 +726,64 @@ function jumpToHeading(entry: OutlineEntry) {
   const target = Math.min(entry.pos + 1, ed.state.doc.content.size)
   ed.chain().focus().setTextSelection(target).scrollIntoView().run()
   activeOutlinePos.value = entry.pos
+}
+
+/* ---------------- 资源面板 ---------------- */
+
+function formatResourceSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+function resourceKindLabel(kind: MediaKind): string {
+  if (kind === 'image') return '图片'
+  if (kind === 'audio') return '音频'
+  if (kind === 'video') return '视频'
+  return '文件'
+}
+
+function refreshResources() {
+  const ed = editor.value
+  if (!ed) return
+  const usage = collectMediaUsage(ed.state.doc, (url) => pool.idOfBlobUrl(url))
+  const items: ResourceItem[] = pool.all().map((asset) => ({
+    id: asset.id,
+    mime: asset.mime,
+    kind: mediaKindOfMime(asset.mime),
+    size: asset.size,
+    blobUrl: asset.blobUrl,
+    usage: usage.get(asset.id) ?? 0,
+  }))
+  items.sort((a, b) => {
+    const aRef = a.usage > 0 ? 0 : 1
+    const bRef = b.usage > 0 ? 0 : 1
+    return aRef - bRef || b.size - a.size
+  })
+  resourceItems.value = items
+}
+
+function openResourcePanel() {
+  resourcePanelOpen.value = true
+  refreshResources()
+}
+
+function closeResourcePanel() {
+  resourcePanelOpen.value = false
+}
+
+function removeUnusedResource(id: string) {
+  if (pool.remove(id)) refreshResources()
+}
+
+function removeAllUnusedResources() {
+  const unused = resourceItems.value.filter((r) => r.usage === 0)
+  if (!unused.length) return
+  const bytes = unused.reduce((sum, r) => sum + r.size, 0)
+  if (!window.confirm(`释放 ${unused.length} 个未引用资源（共 ${formatResourceSize(bytes)}）？`)) return
+  const referencedIds = resourceItems.value.filter((r) => r.usage > 0).map((r) => r.id)
+  pool.deleteUnused(referencedIds)
+  refreshResources()
 }
 
 /* ---------------- 查找与替换 ---------------- */
@@ -1363,6 +1442,7 @@ defineExpose({
       <button :class="{ on: editor.isActive('textMask') }" title="给选中文字打码（隐藏显示，点击可查看）" @click="editor.chain().focus().toggleMark('textMask').run()">打码</button>
       <button title="插入块级涂鸦（内联 SVG）" @click="openSketchDialog">涂鸦</button>
       <button title="查找与替换 (Ctrl+F / Ctrl+H)" @click="openFindPanel()">查找</button>
+      <button title="文档资源管理" @click="openResourcePanel()">资源</button>
     </div>
 
     <div v-if="searchOpen" class="find-panel" @keydown.esc.stop.prevent="closeSearchPanel">
@@ -1448,6 +1528,45 @@ defineExpose({
         <div class="modal-actions">
           <span class="spacer" />
           <button @click="closeDraftManager">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="resourcePanelOpen" class="modal-mask" @click.self="closeResourcePanel">
+      <div class="modal-card resource-card">
+        <h3>文档资源</h3>
+        <p class="hint">列出文档中嵌入的图片、音频、视频。未引用的资源不会进入导出文件，可在此释放以节省内存。</p>
+        <div class="resource-summary">
+          <span>共 {{ resourceItems.length }} 个资源 · {{ formatResourceSize(resourceTotalBytes) }}</span>
+          <span>已引用 {{ referencedResourceCount }} · 未引用 {{ unusedResourceCount }}</span>
+          <span class="spacer" />
+          <button class="danger" :disabled="!unusedResourceCount" @click="removeAllUnusedResources">
+            清理未引用（{{ unusedResourceCount }}）
+          </button>
+        </div>
+        <div class="resource-list">
+          <div v-if="!resourceItems.length" class="draft-empty">暂无嵌入资源</div>
+          <div v-for="r in resourceItems" :key="r.id" class="resource-item">
+            <div class="resource-thumb">
+              <img v-if="r.kind === 'image'" :src="r.blobUrl" alt="" />
+              <span v-else>{{ resourceKindLabel(r.kind) }}</span>
+            </div>
+            <div class="resource-info">
+              <div class="resource-name">
+                {{ resourceKindLabel(r.kind) }} · {{ r.mime }}
+                <span class="resource-id">#{{ r.id.slice(0, 8) }}</span>
+              </div>
+              <div class="resource-meta">
+                {{ formatResourceSize(r.size) }} · {{ r.usage ? `已引用 ${r.usage} 处` : '未引用' }}
+              </div>
+            </div>
+            <span class="resource-badge" :class="{ unused: !r.usage }">{{ r.usage ? '已引用' : '未引用' }}</span>
+            <button v-if="!r.usage" class="danger" @click="removeUnusedResource(r.id)">删除</button>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <span class="spacer" />
+          <button @click="closeResourcePanel">关闭</button>
         </div>
       </div>
     </div>
