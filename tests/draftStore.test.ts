@@ -4,8 +4,10 @@ import {
   AUTOSAVE_KEY,
   clearDraft,
   listDraftAssetIds,
+  listDrafts,
   loadDraft,
   loadDraftAsset,
+  newDraftId,
   pruneDraftAssets,
   saveDraft,
   saveDraftAssets,
@@ -62,5 +64,31 @@ describe('draftStore', () => {
     await clearDraft()
     expect(await loadDraftAsset(idB)).toBeNull()
     expect(await listDraftAssetIds()).toEqual([])
+  })
+
+  it('多草稿可按时间列出，删除其一保留其它草稿及其资源', async () => {
+    const idOld = 'd'.repeat(24)
+    const idNew = 'e'.repeat(24)
+    const draftA = { id: 'draft-a', html: `<p>ldasset:${idOld}</p>`, title: '草稿A', fileName: 'a.html', updatedAt: 100 }
+    const draftB = { id: 'draft-b', html: `<p>ldasset:${idNew}</p>`, title: '草稿B', fileName: 'b.html', updatedAt: 200 }
+    await saveDraftAssets([
+      { id: idOld, mime: 'image/png', base64: 'AAAA' },
+      { id: idNew, mime: 'image/png', base64: 'BBBB' },
+    ])
+    await saveDraft(draftA)
+    await saveDraft(draftB)
+    const list = await listDrafts()
+    expect(list.map((d) => d.id)).toEqual(['draft-b', 'draft-a'])
+
+    await clearDraft('draft-a')
+    expect(await loadDraft('draft-a')).toBeNull()
+    expect(await loadDraft('draft-b')).not.toBeNull()
+    expect(await loadDraftAsset(idOld)).toBeNull()
+    expect(await loadDraftAsset(idNew)).not.toBeNull()
+
+    await clearDraft('draft-b')
+    expect(await listDrafts()).toEqual([])
+    expect(await listDraftAssetIds()).toEqual([])
+    expect(newDraftId()).toMatch(/^draft-[a-z0-9]+-[a-z0-9]+$/)
   })
 })

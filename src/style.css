@@ -263,7 +263,10 @@ body {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-.editor-content .ProseMirror .ld-mask[data-revealed="true"] { background: transparent; color: inherit; }
+.editor-content .ProseMirror .ld-mask[data-revealed="true"],
+.editor-content .ProseMirror span.ld-mask:has(.selection-reveal),
+.editor-content .ProseMirror span.ld-mask.selection-reveal { background: transparent; color: inherit; }
+.editor-content .ProseMirror .selection-reveal { color: inherit; background: transparent; }
 
 /* ---------------- 右下角语法说明按钮 ---------------- */
 .syntax-help { position: fixed; right: 18px; bottom: 18px; z-index: 90; }
@@ -358,6 +361,39 @@ body {
 .modal-card h3 { margin: 0 0 6px; font-size: 16px; }
 .modal-card .hint { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .modal-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+
+/* ---------------- 草稿管理 ---------------- */
+.draft-card { width: min(560px, 92vw); }
+.draft-toolbar { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.draft-notice { color: #15803d; font-size: 12px; }
+.draft-list { display: flex; flex-direction: column; gap: 8px; max-height: 48vh; overflow: auto; }
+.draft-empty { color: var(--muted); font-size: 13px; padding: 18px 0; text-align: center; }
+.draft-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafaf8;
+}
+.draft-info { flex: 1; min-width: 0; }
+.draft-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-badge { margin-left: 6px; font-size: 11px; font-weight: 500; color: #8a4b00; background: #fdebd0; border-radius: 4px; padding: 1px 5px; }
+.draft-meta { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-item button {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  flex: none;
+}
+.draft-item button:hover { background: #f1f1ee; }
+.draft-item button.danger { color: #b91c1c; border-color: #fecaca; }
+.draft-item button.danger:hover { background: #fef2f2; }
 .modal-actions .spacer { flex: 1; }
 .modal-actions button {
   border: 1px solid var(--line);

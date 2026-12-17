@@ -19,13 +19,17 @@ import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
 import {
   AUTOSAVE_KEY,
+  ACTIVE_DRAFT_KEY,
   clearDraft,
   listDraftAssetIds,
+  listDrafts,
   loadDraft,
   loadDraftAsset,
-  pruneDraftAssets,
+  newDraftId,
+  pruneOrphanDraftAssets,
   saveDraft,
   saveDraftAssets,
+  type DraftRecord,
 } from '../io/draftStore'
 import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
 import { getDesktopBridge } from '../platform/bridge'
@@ -102,6 +106,34 @@ let draftTimer: number | null = null
 let draftDirty = false
 /** 本会话已写入草稿资源库的资源 id（增量写入，避免重复写大体积 base64） */
 let draftAssetIds = new Set<string>()
+/** 当前正在编辑的草稿 id（默认自动保存槽位；打开草稿管理中的其它草稿时切换） */
+let activeDraftId = AUTOSAVE_KEY
+const draftManagerOpen = ref(false)
+const draftList = ref<DraftRecord[]>([])
+const draftBusy = ref(false)
+const draftNotice = ref('')
+
+function saveActiveDraftId() {
+  try {
+    localStorage.setItem(ACTIVE_DRAFT_KEY, activeDraftId)
+  } catch {
+    /* 忽略 */
+  }
+}
+
+function formatDraftTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return new Date(ts).toLocaleString()
+  }
+}
 
 const editor = useEditor({
   content: `
@@ -207,29 +239,45 @@ function persistDraft(): Promise<void> {
   return persistChain
 }
 
+/** 生成指定草稿 id 的完整快照，并增量写入尚未落盘的草稿资源 */
+async function composeDraftRecord(id: string): Promise<{ record: DraftRecord; assetIds: string[] } | null> {
+  const ed = editor.value
+  if (!ed) return null
+  const { html, assetIds } = exportDraftDocument({
+    title: docTitle.value.trim() || '未命名文档',
+    bodyHtml: ed.getHTML(),
+    pool,
+  })
+  for (const a of pool.all()) {
+    if (!assetIds.includes(a.id) || draftAssetIds.has(a.id)) continue
+    await saveDraftAssets([{ id: a.id, mime: a.mime, base64: a.base64 }])
+    draftAssetIds.add(a.id)
+  }
+  return {
+    record: {
+      id,
+      html,
+      title: docTitle.value.trim() || '未命名文档',
+      fileName: fileName.value,
+      updatedAt: Date.now(),
+    },
+    assetIds,
+  }
+}
+
 /** 把草稿快照与尚未落盘的资源增量写入 IndexedDB（失败不影响编辑，保留 draftDirty 待下次重试） */
 async function doPersistDraft() {
   try {
-    const { html, assetIds } = exportDraftDocument({
-      title: docTitle.value.trim() || '未命名文档',
-      bodyHtml: editor.value?.getHTML() ?? '',
-      pool,
-    })
-    for (const a of pool.all()) {
-      if (!assetIds.includes(a.id) || draftAssetIds.has(a.id)) continue
-      await saveDraftAssets([{ id: a.id, mime: a.mime, base64: a.base64 }])
-      draftAssetIds.add(a.id)
+    const built = await composeDraftRecord(activeDraftId)
+    if (!built) return
+    await saveDraft(built.record)
+    // 快照落盘后再清理所有草稿都不再引用的资源，避免影响其它已保存草稿
+    await pruneOrphanDraftAssets()
+    try {
+      draftAssetIds = new Set(await listDraftAssetIds())
+    } catch {
+      /* 忽略 */
     }
-    await saveDraft({
-      id: AUTOSAVE_KEY,
-      html,
-      title: docTitle.value,
-      fileName: fileName.value,
-      updatedAt: Date.now(),
-    })
-    // 快照落盘后再裁剪不再被引用的旧资源，保证任何时刻草稿引用的资源都在
-    await pruneDraftAssets(assetIds)
-    for (const id of Array.from(draftAssetIds)) if (!assetIds.includes(id)) draftAssetIds.delete(id)
     draftDirty = false
   } catch (err) {
     console.warn('[LiteDoc] 草稿保存失败（已忽略）：', err)
@@ -243,17 +291,25 @@ async function flushDraft(): Promise<void> {
   await persistDraft()
 }
 
-/** 清掉已落盘的草稿与草稿资源（等待在途写入完成后再清，避免被写回） */
+/** 清掉当前正在编辑的已落盘草稿与不再被引用的草稿资源（其它草稿保留） */
 async function discardPersistedDraft() {
+  const clearingId = activeDraftId
+  activeDraftId = AUTOSAVE_KEY
+  saveActiveDraftId()
   cancelDraftTimer()
   draftDirty = false
   try {
     await persistChain
-    await clearDraft()
-    draftAssetIds.clear()
+    await clearDraft(clearingId)
+    try {
+      draftAssetIds = new Set(await listDraftAssetIds())
+    } catch {
+      draftAssetIds.clear()
+    }
   } catch {
     /* 忽略 */
   }
+  if (draftManagerOpen.value) void refreshDrafts()
 }
 
 /** 把草稿 HTML 里的 ldasset:<id> 占位还原成资源池里的 blob: URL（同时把资源注册进新资源池） */
@@ -278,52 +334,63 @@ function replacePool(next: AssetPool) {
   old.dispose()
 }
 
-/** 启动时检查是否有上次未落盘的草稿，提示恢复 */
+/** 把指定草稿记录加载进编辑器 */
+async function loadDraftRecord(draft: DraftRecord) {
+  const ed = editor.value
+  if (!ed) return
+  const nextPool = new AssetPool()
+  let imported
+  try {
+    const html = await hydrateDraftHtml(draft.html, nextPool)
+    imported = await importDocument(html, nextPool)
+  } catch (err) {
+    nextPool.dispose()
+    throw err
+  }
+  applying = true
+  try {
+    ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
+    docTitle.value = draft.title || imported.title || '未命名文档'
+    fileName.value = draft.fileName || '未命名文档.html'
+  } finally {
+    applying = false
+  }
+  replacePool(nextPool)
+  fileHandle = null
+  desktopPath = null
+  try {
+    draftAssetIds = new Set(await listDraftAssetIds())
+  } catch {
+    draftAssetIds = new Set()
+  }
+  markDirty()
+}
+
+/** 启动时静默加载上次未保存的草稿（优先当前草稿，其次最近更新的草稿） */
 async function tryRestoreDraft() {
   try {
-    const draft = await loadDraft()
-    if (!draft?.html) return
-    const label = draft.title?.trim() || '未命名文档'
-    const when = new Date(draft.updatedAt).toLocaleString()
-    const ok = window.confirm(`发现 ${when} 的未保存草稿《${label}》，是否恢复？`)
-    if (!ok) {
-      await clearDraft()
-      draftAssetIds.clear()
-      return
-    }
-    const ed = editor.value
-    if (!ed) return
-    const nextPool = new AssetPool()
-    let imported
+    let draft: DraftRecord | null = null
     try {
-      const html = await hydrateDraftHtml(draft.html, nextPool)
-      imported = await importDocument(html, nextPool)
-    } catch (err) {
-      nextPool.dispose()
-      throw err
-    }
-    applying = true
-    try {
-      ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
-      docTitle.value = draft.title || imported.title || '未命名文档'
-      fileName.value = draft.fileName || '未命名文档.html'
-    } finally {
-      applying = false
-    }
-    replacePool(nextPool)
-    try {
-      draftAssetIds = new Set(await listDraftAssetIds())
+      const savedId = localStorage.getItem(ACTIVE_DRAFT_KEY)
+      if (savedId) draft = await loadDraft(savedId)
     } catch {
-      draftAssetIds = new Set()
+      /* 忽略 */
     }
-    markDirty()
+    if (!draft?.html) {
+      const all = await listDrafts()
+      draft = all.find((d) => d.html) ?? null
+    }
+    if (!draft?.html) return
+    activeDraftId = draft.id
+    saveActiveDraftId()
+    await loadDraftRecord(draft)
   } catch (err) {
     console.warn('[LiteDoc] 恢复草稿失败：', err)
   }
 }
 
-function newDocument() {
-  if (!confirmDiscard()) return
+/** 清空为空白文档（不删除草稿记录） */
+function resetBlankDocument() {
   const ed = editor.value
   if (!ed) return
   const nextPool = new AssetPool()
@@ -339,6 +406,13 @@ function newDocument() {
   fileHandle = null
   desktopPath = null
   dirty.value = false
+  draftDirty = false
+  cancelDraftTimer()
+}
+
+function newDocument() {
+  if (!confirmDiscard()) return
+  resetBlankDocument()
   void discardPersistedDraft()
 }
 
@@ -866,6 +940,101 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   e.returnValue = ''
 }
 
+async function refreshDrafts() {
+  try {
+    draftList.value = await listDrafts()
+  } catch (err) {
+    console.warn('[LiteDoc] 读取草稿列表失败：', err)
+    draftList.value = []
+  }
+}
+
+async function openDraftManager() {
+  draftNotice.value = ''
+  draftManagerOpen.value = true
+  await refreshDrafts()
+}
+
+function closeDraftManager() {
+  draftManagerOpen.value = false
+}
+
+async function saveCurrentAsDraft() {
+  if (draftBusy.value) return
+  draftBusy.value = true
+  try {
+    const id = newDraftId()
+    const built = await composeDraftRecord(id)
+    if (!built) return
+    await saveDraft(built.record)
+    await pruneOrphanDraftAssets()
+    draftNotice.value = '已保存为新草稿'
+    await refreshDrafts()
+  } catch (err) {
+    console.warn('[LiteDoc] 另存为草稿失败：', err)
+    window.alert('保存草稿失败，请重试。')
+  } finally {
+    draftBusy.value = false
+  }
+}
+
+async function openDraftById(id: string) {
+  if (draftBusy.value) return
+  const target = draftList.value.find((d) => d.id === id)
+  if (!target) return
+  if (id === activeDraftId) {
+    draftManagerOpen.value = false
+    return
+  }
+  draftBusy.value = true
+  try {
+    await flushDraft()
+    activeDraftId = id
+    saveActiveDraftId()
+    await loadDraftRecord(target)
+    draftManagerOpen.value = false
+  } catch (err) {
+    console.warn('[LiteDoc] 打开草稿失败：', err)
+    window.alert('打开草稿失败，请重试。')
+  } finally {
+    draftBusy.value = false
+  }
+}
+
+async function deleteDraftById(id: string) {
+  if (draftBusy.value) return
+  const target = draftList.value.find((d) => d.id === id)
+  if (!target) return
+  const label = target.title?.trim() || '未命名文档'
+  if (!window.confirm(`确定删除草稿《${label}》？此操作不可恢复。`)) return
+  draftBusy.value = true
+  try {
+    if (id === activeDraftId) {
+      cancelDraftTimer()
+      draftDirty = false
+      await persistChain
+      await clearDraft(id)
+      activeDraftId = AUTOSAVE_KEY
+      saveActiveDraftId()
+      resetBlankDocument()
+    } else {
+      await clearDraft(id)
+    }
+    try {
+      draftAssetIds = new Set(await listDraftAssetIds())
+    } catch {
+      /* 忽略 */
+    }
+    draftNotice.value = '已删除草稿'
+    await refreshDrafts()
+  } catch (err) {
+    console.warn('[LiteDoc] 删除草稿失败：', err)
+    window.alert('删除草稿失败，请重试。')
+  } finally {
+    draftBusy.value = false
+  }
+}
+
 let offDesktopFlush: (() => void) | null = null
 
 onMounted(async () => {
@@ -922,6 +1091,7 @@ defineExpose({
   saveDocument,
   saveDocumentAs,
   exportMarkdownFile,
+  openDraftManager,
 })
 </script>
 
@@ -1006,6 +1176,35 @@ defineExpose({
           <span class="spacer" />
           <button @click="closeSketchDialog">取消</button>
           <button class="primary" :disabled="!sketchHasStrokes" @click="insertSketch">插入涂鸦</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="draftManagerOpen" class="modal-mask" @click.self="closeDraftManager">
+      <div class="modal-card draft-card">
+        <h3>草稿管理</h3>
+        <p class="hint">编辑内容会自动保存为草稿，下次启动直接恢复。可将当前文档另存为独立草稿，或打开 / 删除已有草稿。</p>
+        <div class="draft-toolbar">
+          <button class="primary" :disabled="draftBusy" @click="saveCurrentAsDraft">保存当前为草稿</button>
+          <span v-if="draftNotice" class="draft-notice">{{ draftNotice }}</span>
+        </div>
+        <div class="draft-list">
+          <div v-if="!draftList.length" class="draft-empty">暂无草稿</div>
+          <div v-for="d in draftList" :key="d.id" class="draft-item">
+            <div class="draft-info">
+              <div class="draft-name">
+                {{ d.title?.trim() || '未命名文档' }}
+                <span v-if="d.id === activeDraftId" class="draft-badge">当前</span>
+              </div>
+              <div class="draft-meta">{{ formatDraftTime(d.updatedAt) }} · {{ d.fileName || '未命名文档.html' }}</div>
+            </div>
+            <button :disabled="draftBusy" @click="openDraftById(d.id)">打开</button>
+            <button class="danger" :disabled="draftBusy" @click="deleteDraftById(d.id)">删除</button>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <span class="spacer" />
+          <button @click="closeDraftManager">关闭</button>
         </div>
       </div>
     </div>
