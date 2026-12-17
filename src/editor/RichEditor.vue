@@ -20,6 +20,7 @@ import { computeDocStats, extractOutline, type DocStats, type OutlineEntry } fro
 import { collectMediaUsage, mediaKindOfMime, type MediaKind } from '../core/mediaUsage'
 import { embedExternalImages, hasExternalImage } from '../core/pasteImages'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
+import { cropImageBlob, maxCropSide, normalizeCropInsets, widthAfterCrop } from '../core/imageCrop'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
 import {
@@ -39,6 +40,7 @@ import {
 import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
 import { getDesktopBridge } from '../platform/bridge'
 import { DOMSerializer } from '@tiptap/pm/model'
+import { NodeSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
 function toggleMaskReveal(view: EditorView, el: HTMLElement): void {
@@ -154,6 +156,149 @@ const referencedResourceCount = computed(() => resourceItems.value.filter((r) =>
 const pasteNotice = ref('')
 let pasteNoticeTimer: number | null = null
 
+/* ---------------- 图片选中与裁剪 ---------------- */
+interface SelectedImageInfo {
+  pos: number
+  src: string
+  alt: string
+  width: number | null
+}
+const selectedImage = ref<SelectedImageInfo | null>(null)
+
+function refreshSelectedImage() {
+  const ed = editor.value
+  if (!ed) {
+    selectedImage.value = null
+    return
+  }
+  const sel = ed.state.selection
+  if (sel instanceof NodeSelection && sel.node.type.name === 'image') {
+    const attrs = sel.node.attrs
+    const w = parseInt(String(attrs.width ?? ''), 10)
+    selectedImage.value = {
+      pos: sel.from,
+      src: typeof attrs.src === 'string' ? attrs.src : '',
+      alt: typeof attrs.alt === 'string' ? attrs.alt : '',
+      width: Number.isFinite(w) && w > 0 ? w : null,
+    }
+  } else {
+    selectedImage.value = null
+  }
+}
+
+const cropOpen = ref(false)
+const cropTarget = ref<SelectedImageInfo | null>(null)
+const cropLeft = ref(0)
+const cropRight = ref(0)
+const cropTop = ref(0)
+const cropBottom = ref(0)
+const cropBusy = ref(false)
+const cropError = ref('')
+const cropNatural = ref({ width: 0, height: 0 })
+const cropWidth = computed(() => Math.max(1, 100 - cropLeft.value - cropRight.value))
+const cropHeight = computed(() => Math.max(1, 100 - cropTop.value - cropBottom.value))
+const hasCrop = computed(() => cropLeft.value + cropRight.value + cropTop.value + cropBottom.value > 0)
+const cropOutputSize = computed(() => {
+  const w = Math.round((cropNatural.value.width * cropWidth.value) / 100)
+  const h = Math.round((cropNatural.value.height * cropHeight.value) / 100)
+  return w > 0 && h > 0 ? `${w} × ${h} px` : ''
+})
+
+function openCropDialog() {
+  const info = selectedImage.value
+  if (!info) return
+  cropTarget.value = { ...info }
+  cropLeft.value = 0
+  cropRight.value = 0
+  cropTop.value = 0
+  cropBottom.value = 0
+  cropError.value = ''
+  cropNatural.value = { width: 0, height: 0 }
+  cropOpen.value = true
+}
+
+function closeCropDialog() {
+  if (cropBusy.value) return
+  cropOpen.value = false
+  cropTarget.value = null
+}
+
+function setCropSide(side: 'left' | 'right' | 'top' | 'bottom', raw: number) {
+  const opposite =
+    side === 'left' ? cropRight.value : side === 'right' ? cropLeft.value : side === 'top' ? cropBottom.value : cropTop.value
+  const value = Math.max(0, Math.min(maxCropSide(opposite), Math.round(Number.isFinite(raw) ? raw : 0)))
+  if (side === 'left') cropLeft.value = value
+  else if (side === 'right') cropRight.value = value
+  else if (side === 'top') cropTop.value = value
+  else cropBottom.value = value
+}
+
+function onCropSlider(side: 'left' | 'right' | 'top' | 'bottom', e: Event) {
+  setCropSide(side, Number((e.target as HTMLInputElement).value))
+}
+
+function onCropImageLoad(e: Event) {
+  const el = e.target as HTMLImageElement
+  cropNatural.value = { width: el.naturalWidth || 0, height: el.naturalHeight || 0 }
+}
+
+function resetCrop() {
+  cropLeft.value = 0
+  cropRight.value = 0
+  cropTop.value = 0
+  cropBottom.value = 0
+}
+
+async function applyCrop() {
+  const target = cropTarget.value
+  const ed = editor.value
+  if (!target || !ed || cropBusy.value) return
+  const insets = normalizeCropInsets({
+    left: cropLeft.value,
+    right: cropRight.value,
+    top: cropTop.value,
+    bottom: cropBottom.value,
+  })
+  if (insets.left + insets.right + insets.top + insets.bottom <= 0) return
+  cropBusy.value = true
+  cropError.value = ''
+  try {
+    const res = await fetch(target.src)
+    if (!res.ok) throw new Error(`读取原图失败（${res.status}）`)
+    const sourceBlob = await res.blob()
+    const cropped = await cropImageBlob(sourceBlob, insets)
+    const asset = await pool.addBlob(cropped)
+    const cur = editor.value
+    if (!cur) return
+    const node = cur.state.doc.nodeAt(target.pos)
+    if (!node || node.type.name !== 'image') {
+      cropError.value = '图片位置已变化，请关闭后重新选中图片'
+      return
+    }
+    const oldWidth = Number.isFinite(Number(node.attrs.width)) && Number(node.attrs.width) > 0
+      ? Number(node.attrs.width)
+      : null
+    const newWidth = widthAfterCrop(oldWidth, insets)
+    const tr = cur.state.tr.setNodeMarkup(target.pos, undefined, {
+      ...node.attrs,
+      src: asset.blobUrl,
+      width: newWidth,
+      external: null,
+    })
+    cur.view.dispatch(tr)
+    cur.commands.setNodeSelection(target.pos)
+    cropOpen.value = false
+    cropTarget.value = null
+    refreshSelectedImage()
+    showPasteNotice('图片已裁剪')
+  } catch (err) {
+    console.warn('[LiteDoc] 裁剪图片失败：', err)
+    cropError.value = '裁剪失败：图片可能来自跨域外链，或格式不受支持'
+  } finally {
+    cropBusy.value = false
+  }
+}
+
 function showPasteNotice(message: string) {
   pasteNotice.value = message
   if (pasteNoticeTimer !== null) clearTimeout(pasteNoticeTimer)
@@ -242,16 +387,21 @@ const editor = useEditor({
       return true
     },
   },
-  onCreate: () => refreshEditorMeta(),
+  onCreate: () => {
+    refreshEditorMeta()
+    refreshSelectedImage()
+  },
   onSelectionUpdate: () => {
     updateActiveOutline()
     refreshDocStats()
+    refreshSelectedImage()
   },
   onUpdate: () => {
     if (applying) return
     markDirty()
     if (searchOpen.value) refreshSearch(false)
     refreshEditorMeta()
+    refreshSelectedImage()
     if (resourcePanelOpen.value) refreshResources()
   },
 })
@@ -1515,6 +1665,7 @@ defineExpose({
       <button title="插入 3×3 表格" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">表格</button>
       <span class="sep" />
       <button title="插入图片（也可粘贴或拖入）" @click="imageInput?.click()">图片</button>
+      <button :disabled="!selectedImage" title="裁剪选中的图片（先点击选中图片）" @click="openCropDialog">裁剪</button>
       <button title="插入音频" @click="audioInput?.click()">音频</button>
       <button title="插入视频" @click="videoInput?.click()">视频</button>
       <button :class="{ on: editor.isActive('textMask') }" title="给选中文字打码（隐藏显示，点击可查看）" @click="editor.chain().focus().toggleMark('textMask').run()">打码</button>
@@ -1577,6 +1728,41 @@ defineExpose({
           <span class="spacer" />
           <button @click="closeSketchDialog">取消</button>
           <button class="primary" :disabled="!sketchHasStrokes" @click="insertSketch">插入涂鸦</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="cropOpen && cropTarget" class="modal-mask" @click.self="closeCropDialog">
+      <div class="modal-card crop-card">
+        <h3>裁剪图片</h3>
+        <p class="hint">拖动滑块设置四周裁剪比例，虚线框外区域将被裁掉；裁剪会生成新图片（GIF 动图仅保留当前帧）。</p>
+        <div class="crop-preview">
+          <div class="crop-stage">
+            <img :src="cropTarget.src" alt="" draggable="false" @load="onCropImageLoad" />
+            <div
+              class="crop-frame"
+              :style="{
+                left: cropLeft + '%',
+                top: cropTop + '%',
+                width: cropWidth + '%',
+                height: cropHeight + '%',
+              }"
+            />
+          </div>
+        </div>
+        <div class="crop-controls">
+          <label>左 {{ cropLeft }}% <input type="range" min="0" :max="maxCropSide(cropRight)" :value="cropLeft" @input="onCropSlider('left', $event)" /></label>
+          <label>右 {{ cropRight }}% <input type="range" min="0" :max="maxCropSide(cropLeft)" :value="cropRight" @input="onCropSlider('right', $event)" /></label>
+          <label>上 {{ cropTop }}% <input type="range" min="0" :max="maxCropSide(cropBottom)" :value="cropTop" @input="onCropSlider('top', $event)" /></label>
+          <label>下 {{ cropBottom }}% <input type="range" min="0" :max="maxCropSide(cropTop)" :value="cropBottom" @input="onCropSlider('bottom', $event)" /></label>
+        </div>
+        <p v-if="cropOutputSize" class="crop-dims">裁剪后尺寸：{{ cropOutputSize }}（保留 {{ cropWidth }}% × {{ cropHeight }}%）</p>
+        <p v-if="cropError" class="crop-error">{{ cropError }}</p>
+        <div class="modal-actions">
+          <button :disabled="!hasCrop || cropBusy" @click="resetCrop">重置</button>
+          <span class="spacer" />
+          <button :disabled="cropBusy" @click="closeCropDialog">取消</button>
+          <button class="primary" :disabled="!hasCrop || cropBusy" @click="applyCrop">{{ cropBusy ? '裁剪中…' : '应用裁剪' }}</button>
         </div>
       </div>
     </div>
