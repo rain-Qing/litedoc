@@ -12,6 +12,7 @@ body{margin:0;background:var(--ld-bg);color:var(--ld-text);font-family:-apple-sy
 .ld-doc p{margin:.5em 0}
 .ld-doc a{color:#2563eb}
 .ld-doc img{max-width:100%;height:auto;border-radius:4px}
+.ld-doc img[data-ld-external]{outline:2px dashed #d97706;outline-offset:1px}
 .ld-doc video{max-width:100%;height:auto;border-radius:6px;display:block;margin:.6em 0;background:#000}
 .ld-doc audio{width:100%;margin:.6em 0}
 .ld-doc svg.ld-sketch{width:400px;max-width:100%;height:auto;display:block;margin:.6em 0}

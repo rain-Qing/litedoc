@@ -18,6 +18,7 @@ import { SearchHighlight, setSearchHighlights } from '../core/extensions/search'
 import { findMatches } from '../core/search'
 import { computeDocStats, extractOutline, type DocStats, type OutlineEntry } from '../core/editorMeta'
 import { collectMediaUsage, mediaKindOfMime, type MediaKind } from '../core/mediaUsage'
+import { embedExternalImages, hasExternalImage } from '../core/pasteImages'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
@@ -148,6 +149,19 @@ const resourceItems = ref<ResourceItem[]>([])
 const resourceTotalBytes = computed(() => resourceItems.value.reduce((sum, r) => sum + r.size, 0))
 const unusedResourceCount = computed(() => resourceItems.value.filter((r) => r.usage === 0).length)
 const referencedResourceCount = computed(() => resourceItems.value.filter((r) => r.usage > 0).length)
+
+/* ---------------- 粘贴提示 ---------------- */
+const pasteNotice = ref('')
+let pasteNoticeTimer: number | null = null
+
+function showPasteNotice(message: string) {
+  pasteNotice.value = message
+  if (pasteNoticeTimer !== null) clearTimeout(pasteNoticeTimer)
+  pasteNoticeTimer = window.setTimeout(() => {
+    pasteNotice.value = ''
+    pasteNoticeTimer = null
+  }, 6000)
+}
 
 function saveActiveDraftId() {
   try {
@@ -975,13 +989,76 @@ function isHtmlFile(f: File): boolean {
   return /\.html?$/i.test(f.name) || f.type === 'text/html'
 }
 
+/** 尝试抓取并内嵌网页外链图片；跨域/失败返回 null，由调用方保留外链并标记 */
+async function embedRemoteImage(url: string): Promise<string | null> {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 10000)
+  try {
+    const res = await fetch(url, {
+      mode: 'cors',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      signal: controller.signal,
+    })
+    if (!res.ok) return null
+    let blob = await res.blob()
+    if (!blob.type) {
+      const ext = /\.(png|jpe?g|gif|webp|bmp|svg)(?:[?#]|$)/i.exec(url)?.[1]?.toLowerCase() ?? ''
+      const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext ? `image/${ext}` : ''
+      if (mime) blob = new Blob([blob], { type: mime })
+    }
+    if (!blob.type.startsWith('image/')) return null
+    const prepared = await prepareImage(blob)
+    const asset = await pool.addBlob(prepared.blob)
+    return asset.blobUrl
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function onPasteCapture(e: ClipboardEvent) {
   const files = e.clipboardData ? Array.from(e.clipboardData.files) : []
   const media = files.filter((f) => mediaKindOf(f) !== null)
-  if (!media.length) return
+  if (media.length) {
+    e.preventDefault()
+    e.stopPropagation()
+    void insertFiles(media)
+    return
+  }
+  const html = e.clipboardData?.getData('text/html') ?? ''
+  if (!html || !hasExternalImage(html)) return
+  const ed = editor.value
+  if (!ed) return
   e.preventDefault()
   e.stopPropagation()
-  void insertFiles(media)
+  const from = ed.state.selection.from
+  const to = ed.state.selection.to
+  void (async () => {
+    try {
+      const result = await embedExternalImages(html, embedRemoteImage)
+      const cur = editor.value
+      if (!cur) return
+      const max = cur.state.doc.content.size
+      const start = Math.min(from, max)
+      const end = Math.min(to, max)
+      const target = start === end ? start : { from: start, to: end }
+      cur.chain().focus().insertContentAt(target, result.html).run()
+      if (result.failed > 0) showPasteNotice(`已保留 ${result.failed} 张外链图片（无法内嵌）`)
+      else if (result.embedded > 0) showPasteNotice(`已内嵌 ${result.embedded} 张图片`)
+    } catch (err) {
+      console.warn('[LiteDoc] 粘贴网页图片处理失败，退回原样粘贴：', err)
+      const cur = editor.value
+      if (cur) {
+        const max = cur.state.doc.content.size
+        const start = Math.min(from, max)
+        const end = Math.min(to, max)
+        const target = start === end ? start : { from: start, to: end }
+        cur.chain().focus().insertContentAt(target, html).run()
+      }
+    }
+  })()
 }
 
 function onDropCapture(e: DragEvent) {
@@ -1364,6 +1441,7 @@ onBeforeUnmount(() => {
   }
   // 还有待写入的草稿：尽量在编辑器销毁前落盘
   void flushDraft()
+  if (pasteNoticeTimer !== null) clearTimeout(pasteNoticeTimer)
   editor.value?.destroy()
   pool.dispose()
 })
@@ -1578,6 +1656,7 @@ defineExpose({
       <footer class="status">
         <span>{{ docStats.chars }} 字 · {{ docStats.paragraphs }} 段</span>
         <span v-if="docStats.selectedChars > 0"> · 选中 {{ docStats.selectedChars }} 字</span>
+        <span v-if="pasteNotice" class="paste-notice"> · {{ pasteNotice }}</span>
       </footer>
     </div>
     <aside v-if="outlineOpen" class="outline-panel">

@@ -617,3 +617,8 @@ body {
 }
 .resource-item button.danger { color: #b91c1c; border-color: #fecaca; }
 .resource-item button.danger:hover { background: #fef2f2; }
+.editor-content .ProseMirror img[data-ld-external] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 1px;
+}
+.status .paste-notice { color: #8a4b00; }

@@ -10,6 +10,11 @@ export const DocImage = Image.extend({
         parseHTML: (el) => el.getAttribute('width'),
         renderHTML: (attrs) => (attrs.width ? { width: attrs.width } : {}),
       },
+      external: {
+        default: null,
+        parseHTML: (el) => (el.getAttribute('data-ld-external') ? '1' : null),
+        renderHTML: (attrs) => (attrs.external ? { 'data-ld-external': '1' } : {}),
+      },
     }
   },
 }).configure({ allowBase64: true, inline: true })
