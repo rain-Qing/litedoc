@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "serve": "node scripts/serve.mjs",
     "test": "vitest run",
-    "icon": "node scripts/make-icon.mjs",
+    "icon": "electron scripts/render-icons.cjs",
     "electron:compile": "node scripts/build-electron.mjs",
     "electron:dev": "node scripts/build-electron.mjs && electron .",
     "electron:pack": "npm run build && npm run electron:compile && node scripts/build-desktop.mjs --dir",
@@ -58,8 +58,7 @@
       "dist-electron/**/*",
       "build/icon.png",
       "build/icon.ico",
-      "build/tray-on.png",
-      "build/tray-off.png",
+      "build/tray.ico",
       "!node_modules/**/*"
     ],
     "win": {
@@ -78,7 +77,10 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "轻文档 LiteDoc",
-      "artifactName": "LiteDoc-Setup-${version}.${ext}"
+      "artifactName": "LiteDoc-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
     }
   }
 }

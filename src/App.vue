@@ -63,7 +63,8 @@ onBeforeUnmount(() => {
 
 <template>
   <header class="topbar">
-    <span class="brand">轻文档</span>
+    <img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24" />
+    <span class="brand">轻文档<span class="brand-en">Lite<em>Doc</em></span></span>
     <input
       class="doc-title"
       type="text"

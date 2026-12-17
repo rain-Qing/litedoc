@@ -270,11 +270,6 @@ function refreshTray(): void {
   if (!tray) return
   const s = serviceStatus()
   const running = s.running
-  try {
-    tray.setImage(nativeImage.createFromPath(assetPath(running ? 'tray-on.png' : 'tray-off.png')))
-  } catch {
-    /* 忽略 */
-  }
   tray.setToolTip(running ? `${APP_NAME} · 服务运行中 ${s.url ?? ''}` : `${APP_NAME} · 服务已关闭`)
 
   const menu = Menu.buildFromTemplate([
@@ -306,7 +301,7 @@ function refreshTray(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(nativeImage.createFromPath(assetPath('tray-off.png')))
+  tray = new Tray(nativeImage.createFromPath(assetPath('tray.ico')))
   tray.setToolTip(APP_NAME)
   tray.on('click', () => showMainWindow())
   tray.on('double-click', () => showMainWindow())

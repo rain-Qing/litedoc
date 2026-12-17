@@ -7,6 +7,7 @@
   --hover: #f1f1ee;
   --text: #1f2328;
   --muted: #6b7280;
+  --brand-doc: #c98763;
   --line: #e5e5e0;
   --accent: #d97706;
   --accent-soft: #fdebd0;
@@ -35,6 +36,7 @@
   --hover: #2e343e;
   --text: #e6e8eb;
   --muted: #9aa1ab;
+  --brand-doc: #e5b18b;
   --line: #363c46;
   --accent: #f59e0b;
   --accent-soft: #3b2b14;
@@ -74,7 +76,37 @@ body {
   z-index: 10;
 }
 
-.brand { font-weight: 700; font-size: 16px; white-space: nowrap; }
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+.brand-en {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  color: var(--muted);
+}
+
+.brand-en em {
+  font-style: normal;
+  color: var(--brand-doc);
+}
+
+@media (max-width: 1080px) {
+  .brand-en { display: none; }
+}
 
 .doc-title {
   flex: 0 1 240px;
