@@ -1,22 +1,31 @@
 /**
- * 草稿存储：用 IndexedDB 保存当前未落盘的文档快照（完整单文件 HTML），
+ * 草稿存储：用 IndexedDB 保存当前未落盘的文档快照（完整单文件 HTML）与草稿资源。
+ * - drafts：文档快照，媒体只写 `ldasset:<id>` 占位，体积小、写入快；
+ * - assets：按资源 id 增量存放 { id, mime, base64 }，同一资源只写一次。
  * 页面关闭/刷新后下次打开可提示恢复。不可用时静默失败，不影响编辑。
  */
 
 export interface DraftRecord {
   id: string
-  /** 完整单文件 HTML（媒体已内联 data URI） */
+  /** 完整单文件 HTML（媒体为 ldasset: 占位；旧版本草稿可能是 data URI，仍可恢复） */
   html: string
   title: string
   fileName: string
   updatedAt: number
 }
 
+export interface DraftAssetRecord {
+  id: string
+  mime: string
+  base64: string
+}
+
 export const AUTOSAVE_KEY = 'autosave'
 
 const DB_NAME = 'litedoc'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE = 'drafts'
+const ASSET_STORE = 'assets'
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -28,6 +37,7 @@ function openDb(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => {
       const db = req.result
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' })
+      if (!db.objectStoreNames.contains(ASSET_STORE)) db.createObjectStore(ASSET_STORE, { keyPath: 'id' })
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error ?? new Error('IndexedDB 打开失败'))
@@ -38,11 +48,12 @@ function openDb(): Promise<IDBDatabase> {
 async function run<T>(
   mode: IDBTransactionMode,
   op: (store: IDBObjectStore) => IDBRequest<T>,
+  storeName: string = STORE,
 ): Promise<T> {
   const db = await openDb()
   return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction(STORE, mode)
-    const req = op(tx.objectStore(STORE))
+    const tx = db.transaction(storeName, mode)
+    const req = op(tx.objectStore(storeName))
     let result: T
     req.onsuccess = () => {
       result = req.result
@@ -71,6 +82,90 @@ export async function loadDraft(id: string = AUTOSAVE_KEY): Promise<DraftRecord 
   return res ?? null
 }
 
-export function clearDraft(id: string = AUTOSAVE_KEY): Promise<undefined> {
-  return run('readwrite', (s) => s.delete(id) as IDBRequest<undefined>)
+/** 清掉草稿快照及其全部草稿资源 */
+export async function clearDraft(id: string = AUTOSAVE_KEY): Promise<void> {
+  const db = await openDb()
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE, ASSET_STORE], 'readwrite')
+    tx.objectStore(STORE).delete(id)
+    tx.objectStore(ASSET_STORE).clear()
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error ?? new Error('IndexedDB 事务失败'))
+    }
+    tx.onabort = () => {
+      db.close()
+      reject(tx.error ?? new Error('IndexedDB 事务中止'))
+    }
+  })
+}
+
+/** 增量写入草稿资源（已存在的同 id 资源不需要重复写入） */
+export function saveDraftAssets(records: DraftAssetRecord[]): Promise<void> {
+  if (!records.length) return Promise.resolve()
+  const db = openDb()
+  return db.then(
+    (conn) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = conn.transaction(ASSET_STORE, 'readwrite')
+        const store = tx.objectStore(ASSET_STORE)
+        for (const r of records) store.put(r)
+        tx.oncomplete = () => {
+          conn.close()
+          resolve()
+        }
+        tx.onerror = () => {
+          conn.close()
+          reject(tx.error ?? new Error('IndexedDB 事务失败'))
+        }
+        tx.onabort = () => {
+          conn.close()
+          reject(tx.error ?? new Error('IndexedDB 事务中止'))
+        }
+      }),
+  )
+}
+
+export async function loadDraftAsset(id: string): Promise<DraftAssetRecord | null> {
+  const res = await run<DraftAssetRecord | undefined>(
+    'readonly',
+    (s) => s.get(id) as IDBRequest<DraftAssetRecord | undefined>,
+    ASSET_STORE,
+  )
+  return res ?? null
+}
+
+export async function listDraftAssetIds(): Promise<string[]> {
+  const keys = await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys(), ASSET_STORE)
+  return keys.map(String)
+}
+
+/** 删除草稿中已不再引用的资源，防止草稿体积无限增长 */
+export async function pruneDraftAssets(keepIds: string[]): Promise<void> {
+  const keep = new Set(keepIds)
+  const ids = await listDraftAssetIds()
+  const remove = ids.filter((id) => !keep.has(id))
+  if (!remove.length) return
+  const db = await openDb()
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(ASSET_STORE, 'readwrite')
+    const store = tx.objectStore(ASSET_STORE)
+    for (const id of remove) store.delete(id)
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error ?? new Error('IndexedDB 事务失败'))
+    }
+    tx.onabort = () => {
+      db.close()
+      reject(tx.error ?? new Error('IndexedDB 事务中止'))
+    }
+  })
 }

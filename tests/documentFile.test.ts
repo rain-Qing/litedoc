@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { AssetPool } from '../src/core/assetPool'
-import { DOC_GENERATOR, exportDocument, importDocument, inlineAssets } from '../src/core/documentFile'
+import {
+  DOC_GENERATOR,
+  DRAFT_ASSET_PREFIX,
+  exportDocument,
+  exportDraftDocument,
+  importDocument,
+  inlineAssets,
+} from '../src/core/documentFile'
 
 const IMG_B64 = 'aGVsbG8='
 const AUDIO_B64 = 'SUQzAAAA'
@@ -98,5 +105,35 @@ describe('single-file document round trip', () => {
     const { pool } = await makePool()
     const html = '<h1>A</h1><p>B</p><ul><li>C</li></ul>'
     expect(inlineAssets(html, pool)).toBe('<h1>A</h1>\n<p>B</p>\n<ul><li>C</li></ul>')
+  })
+
+  it('草稿序列化：媒体写成 ldasset 占位，不展开 base64，只列出被引用的资源 id', async () => {
+    const { pool, img, video, poster } = await makePool()
+    const bodyHtml = [
+      `<p><img src="${img.blobUrl}" alt="图"></p>`,
+      `<video poster="${poster.blobUrl}" src="${video.blobUrl}"></video>`,
+      `<img src="https://example.com/a.png">`,
+    ].join('\n')
+    const { html, assetIds } = exportDraftDocument({ title: '草稿 <T>', bodyHtml, pool })
+    expect(html).toContain('<title>草稿 &lt;T&gt;</title>')
+    expect(html).toContain(`${DRAFT_ASSET_PREFIX}${img.id}`)
+    expect(html).toContain(`${DRAFT_ASSET_PREFIX}${video.id}`)
+    expect(html).toContain(`${DRAFT_ASSET_PREFIX}${poster.id}`)
+    expect(html).toContain('https://example.com/a.png')
+    expect(html).not.toContain('blob:')
+    expect(html).not.toContain(`data:image/png;base64,${IMG_B64}`)
+    // 未被正文引用的 audio 资源不列入
+    expect(assetIds.sort()).toEqual([img.id, video.id, poster.id].sort())
+  })
+
+  it('草稿占位还原后可正常导入', async () => {
+    const { pool, img } = await makePool()
+    const { html } = exportDraftDocument({ title: '草稿', bodyHtml: `<p><img src="${img.blobUrl}"></p>`, pool })
+    const restored = html.replace(`${DRAFT_ASSET_PREFIX}${img.id}`, 'data:image/png;base64,' + IMG_B64)
+    const pool2 = new AssetPool()
+    const imported = await importDocument(restored, pool2)
+    expect(imported.editable).toBe(true)
+    expect(imported.bodyHtml).not.toContain('data:image')
+    expect(pool2.size).toBe(1)
   })
 })

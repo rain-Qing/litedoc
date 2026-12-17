@@ -8,19 +8,28 @@ import CharacterCount from '@tiptap/extension-character-count'
 import { TableKit } from '@tiptap/extension-table'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import { AssetPool } from '../core/assetPool'
+import { AssetPool, base64ToBytes } from '../core/assetPool'
 import { DocImage } from '../core/extensions/image'
 import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
-import { exportDocument, importDocument, materializeAssets } from '../core/documentFile'
+import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
-import { AUTOSAVE_KEY, clearDraft, loadDraft, saveDraft } from '../io/draftStore'
+import {
+  AUTOSAVE_KEY,
+  clearDraft,
+  listDraftAssetIds,
+  loadDraft,
+  loadDraftAsset,
+  pruneDraftAssets,
+  saveDraft,
+  saveDraftAssets,
+} from '../io/draftStore'
 import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
 import { getDesktopBridge } from '../platform/bridge'
 import { DOMSerializer } from '@tiptap/pm/model'
 
-const pool = new AssetPool()
+let pool = new AssetPool()
 const shellRef = ref<HTMLElement | null>(null)
 const imageInput = ref<HTMLInputElement | null>(null)
 const audioInput = ref<HTMLInputElement | null>(null)
@@ -39,6 +48,10 @@ let applying = false
 /* ---------------- 草稿自动保存状态 ---------------- */
 const DRAFT_DEBOUNCE_MS = 1500
 let draftTimer: number | null = null
+/** 有尚未写入 IndexedDB 的改动（用于关闭/隐藏前精确判断是否需要冲刷） */
+let draftDirty = false
+/** 本会话已写入草稿资源库的资源 id（增量写入，避免重复写大体积 base64） */
+let draftAssetIds = new Set<string>()
 
 const editor = useEditor({
   content: `
@@ -84,8 +97,7 @@ const editor = useEditor({
   },
   onUpdate: () => {
     if (applying) return
-    dirty.value = true
-    scheduleDraftSave()
+    markDirty()
   },
 })
 
@@ -107,7 +119,15 @@ function cancelDraftTimer() {
   }
 }
 
+/** 统一的“文档有改动”入口：置未保存标记并排期草稿保存 */
+function markDirty() {
+  dirty.value = true
+  draftDirty = true
+  scheduleDraftSave()
+}
+
 function scheduleDraftSave() {
+  draftDirty = true
   cancelDraftTimer()
   draftTimer = window.setTimeout(() => {
     draftTimer = null
@@ -115,10 +135,27 @@ function scheduleDraftSave() {
   }, DRAFT_DEBOUNCE_MS)
 }
 
-/** 把当前文档快照写入 IndexedDB（失败不影响编辑） */
-async function persistDraft() {
+let persistChain: Promise<void> = Promise.resolve()
+
+/** 串行化草稿写入，避免防抖写入与关闭冲刷交错 */
+function persistDraft(): Promise<void> {
+  persistChain = persistChain.then(doPersistDraft, doPersistDraft)
+  return persistChain
+}
+
+/** 把草稿快照与尚未落盘的资源增量写入 IndexedDB（失败不影响编辑，保留 draftDirty 待下次重试） */
+async function doPersistDraft() {
   try {
-    const html = buildDocumentHtml()
+    const { html, assetIds } = exportDraftDocument({
+      title: docTitle.value.trim() || '未命名文档',
+      bodyHtml: editor.value?.getHTML() ?? '',
+      pool,
+    })
+    for (const a of pool.all()) {
+      if (!assetIds.includes(a.id) || draftAssetIds.has(a.id)) continue
+      await saveDraftAssets([{ id: a.id, mime: a.mime, base64: a.base64 }])
+      draftAssetIds.add(a.id)
+    }
     await saveDraft({
       id: AUTOSAVE_KEY,
       html,
@@ -126,19 +163,55 @@ async function persistDraft() {
       fileName: fileName.value,
       updatedAt: Date.now(),
     })
+    // 快照落盘后再裁剪不再被引用的旧资源，保证任何时刻草稿引用的资源都在
+    await pruneDraftAssets(assetIds)
+    for (const id of Array.from(draftAssetIds)) if (!assetIds.includes(id)) draftAssetIds.delete(id)
+    draftDirty = false
   } catch (err) {
     console.warn('[LiteDoc] 草稿保存失败（已忽略）：', err)
   }
 }
 
-/** 清掉已落盘的草稿 */
+/** 立即冲刷待写草稿（关闭/隐藏/退出前调用）；没有待写改动时立即返回 */
+async function flushDraft(): Promise<void> {
+  cancelDraftTimer()
+  if (!draftDirty) return
+  await persistDraft()
+}
+
+/** 清掉已落盘的草稿与草稿资源（等待在途写入完成后再清，避免被写回） */
 async function discardPersistedDraft() {
   cancelDraftTimer()
+  draftDirty = false
   try {
+    await persistChain
     await clearDraft()
+    draftAssetIds.clear()
   } catch {
     /* 忽略 */
   }
+}
+
+/** 把草稿 HTML 里的 ldasset:<id> 占位还原成资源池里的 blob: URL（同时把资源注册进新资源池） */
+async function hydrateDraftHtml(html: string, target: AssetPool): Promise<string> {
+  if (!html.includes(DRAFT_ASSET_PREFIX)) return html
+  const ids = new Set<string>()
+  for (const m of html.matchAll(DRAFT_ASSET_RE)) ids.add(m[1])
+  let out = html
+  for (const id of ids) {
+    const rec = await loadDraftAsset(id)
+    if (!rec) continue
+    const asset = await target.addBase64(rec.mime, rec.base64)
+    out = out.split(DRAFT_ASSET_PREFIX + id).join(asset.blobUrl)
+  }
+  return out
+}
+
+/** 用新资源池替换旧池：新内容已送进编辑器后再释放旧池的 blob URL */
+function replacePool(next: AssetPool) {
+  const old = pool
+  pool = next
+  old.dispose()
 }
 
 /** 启动时检查是否有上次未落盘的草稿，提示恢复 */
@@ -151,18 +224,35 @@ async function tryRestoreDraft() {
     const ok = window.confirm(`发现 ${when} 的未保存草稿《${label}》，是否恢复？`)
     if (!ok) {
       await clearDraft()
+      draftAssetIds.clear()
       return
     }
     const ed = editor.value
     if (!ed) return
-    pool.dispose()
-    const imported = await importDocument(draft.html, pool)
+    const nextPool = new AssetPool()
+    let imported
+    try {
+      const html = await hydrateDraftHtml(draft.html, nextPool)
+      imported = await importDocument(html, nextPool)
+    } catch (err) {
+      nextPool.dispose()
+      throw err
+    }
     applying = true
-    ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
-    docTitle.value = draft.title || imported.title || '未命名文档'
-    fileName.value = draft.fileName || '未命名文档.html'
-    applying = false
-    dirty.value = true
+    try {
+      ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
+      docTitle.value = draft.title || imported.title || '未命名文档'
+      fileName.value = draft.fileName || '未命名文档.html'
+    } finally {
+      applying = false
+    }
+    replacePool(nextPool)
+    try {
+      draftAssetIds = new Set(await listDraftAssetIds())
+    } catch {
+      draftAssetIds = new Set()
+    }
+    markDirty()
   } catch (err) {
     console.warn('[LiteDoc] 恢复草稿失败：', err)
   }
@@ -172,12 +262,16 @@ function newDocument() {
   if (!confirmDiscard()) return
   const ed = editor.value
   if (!ed) return
-  pool.dispose()
+  const nextPool = new AssetPool()
   applying = true
-  ed.commands.setContent('<h1>未命名文档</h1><p></p>', { emitUpdate: false })
-  docTitle.value = '未命名文档'
-  fileName.value = '未命名文档.html'
-  applying = false
+  try {
+    ed.commands.setContent('<h1>未命名文档</h1><p></p>', { emitUpdate: false })
+    docTitle.value = '未命名文档'
+    fileName.value = '未命名文档.html'
+  } finally {
+    applying = false
+  }
+  replacePool(nextPool)
   fileHandle = null
   desktopPath = null
   dirty.value = false
@@ -186,23 +280,35 @@ function newDocument() {
 
 async function openFromFile(file: File, handle: FileSystemFileHandle | null, dPath: string | null = null) {
   if (!confirmDiscard()) return
+  const nextPool = new AssetPool()
+  let imported
   try {
     const text = await file.text()
-    pool.dispose()
-    const imported = await importDocument(text, pool)
-    applying = true
-    editor.value?.commands.setContent(imported.bodyHtml, { emitUpdate: false })
-    docTitle.value = imported.title || baseName(file.name) || '未命名文档'
-    fileName.value = file.name
-    applying = false
-    fileHandle = handle
-    desktopPath = dPath
-    dirty.value = false
-    void discardPersistedDraft()
+    imported = await importDocument(text, nextPool)
   } catch (err) {
+    nextPool.dispose()
     console.error('[LiteDoc] 打开失败：', err)
     window.alert('打开失败：文件无法解析为 HTML 文档。')
+    return
   }
+  const ed = editor.value
+  if (!ed) {
+    nextPool.dispose()
+    return
+  }
+  applying = true
+  try {
+    ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
+    docTitle.value = imported.title || baseName(file.name) || '未命名文档'
+    fileName.value = file.name
+  } finally {
+    applying = false
+  }
+  replacePool(nextPool)
+  fileHandle = handle
+  desktopPath = dPath
+  dirty.value = false
+  void discardPersistedDraft()
 }
 
 function isMarkdownFile(f: File): boolean {
@@ -218,37 +324,71 @@ function imageBaseName(src: string): string {
   }
 }
 
-/** 导入 Markdown：extraFiles 为同批拖入的配图（按文件名解析相对路径） */
+/** 导入 Markdown：extraFiles 为同批拖入的配图（按文件名解析相对路径）；桌面版还可按 dPath 所在目录读取相对路径图片 */
 async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = [], dPath: string | null = null) {
   if (!confirmDiscard()) return
+  const nextPool = new AssetPool()
+  let html: string
+  const unresolved: string[] = []
   try {
     const mdText = await mdFile.text()
     const images = extraFiles.filter((f) => mediaKindOf(f) === 'image')
-    pool.dispose()
-    const html = await markdownToHtml(mdText, {
+    const desktop = getDesktopBridge()
+    html = await markdownToHtml(mdText, {
       resolveImage: async (src) => {
         const name = imageBaseName(src)
         const f =
           images.find((x) => x.name === name) ?? images.find((x) => x.name.toLowerCase() === name.toLowerCase())
-        if (!f) return null
-        const { blob } = await prepareImage(f)
-        const asset = await pool.addBlob(blob)
-        return asset.blobUrl
+        if (f) {
+          const { blob } = await prepareImage(f)
+          const asset = await nextPool.addBlob(blob)
+          return asset.blobUrl
+        }
+        if (dPath && desktop) {
+          try {
+            const res = await desktop.readRelativeFile(dPath, src)
+            if (res) {
+              const bytes = base64ToBytes(res.base64)
+              const prepared = await prepareImage(new Blob([bytes as unknown as BlobPart], { type: res.mime }))
+              const asset = await nextPool.addBlob(prepared.blob)
+              return asset.blobUrl
+            }
+          } catch {
+            /* 读取失败按未找到处理 */
+          }
+        }
+        if (!/^(?:data:|blob:|https?:)/i.test(src)) unresolved.push(src)
+        return null
       },
     })
-    const title = baseName(mdFile.name) || '未命名文档'
-    applying = true
-    editor.value?.commands.setContent(html, { emitUpdate: false })
-    docTitle.value = title
-    fileName.value = ensureHtmlName(title)
-    applying = false
-    fileHandle = null
-    desktopPath = dPath
-    dirty.value = true
-    void discardPersistedDraft()
   } catch (err) {
+    nextPool.dispose()
     console.error('[LiteDoc] 导入 Markdown 失败：', err)
     window.alert('导入 Markdown 失败。')
+    return
+  }
+  const ed = editor.value
+  if (!ed) {
+    nextPool.dispose()
+    return
+  }
+  const title = baseName(mdFile.name) || '未命名文档'
+  applying = true
+  try {
+    ed.commands.setContent(html, { emitUpdate: false })
+    docTitle.value = title
+    fileName.value = ensureHtmlName(title)
+  } finally {
+    applying = false
+  }
+  replacePool(nextPool)
+  fileHandle = null
+  desktopPath = dPath
+  await discardPersistedDraft()
+  markDirty()
+  if (unresolved.length) {
+    const list = unresolved.slice(0, 3).join('、') + (unresolved.length > 3 ? ` 等 ${unresolved.length} 张` : '')
+    window.alert(`以下本地图片未找到，暂保留为外链路径：${list}。请将 .md 与配图一起拖入窗口，或确认图片与 .md 位于同一目录。`)
   }
 }
 
@@ -485,22 +625,38 @@ watch(
   docTitle,
   () => {
     if (applying) return
-    dirty.value = true
-    scheduleDraftSave()
+    markDirty()
   },
   { flush: 'sync' },
 )
 
 function onPageHide() {
-  if (draftTimer !== null) {
-    cancelDraftTimer()
-    void persistDraft()
-  }
+  void flushDraft()
 }
 
-onMounted(() => {
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') void flushDraft()
+}
+
+/** 网页版：关闭/刷新标签页前提示未保存修改（桌面版由主进程在关闭/退出前冲刷草稿） */
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+
+let offDesktopFlush: (() => void) | null = null
+
+onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('pagehide', onPageHide)
+  const desktop = getDesktopBridge()
+  if (desktop) {
+    offDesktopFlush = desktop.onFlushDraft(() => flushDraft())
+  } else {
+    window.addEventListener('beforeunload', onBeforeUnload)
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
   const el = shellRef.value
   if (el) {
     el.addEventListener('paste', onPasteCapture, true)
@@ -508,12 +664,21 @@ onMounted(() => {
     el.addEventListener('dragover', onDragOverCapture, true)
     el.addEventListener('copy', onCopyCapture, true)
   }
+  try {
+    draftAssetIds = new Set(await listDraftAssetIds())
+  } catch {
+    draftAssetIds = new Set()
+  }
   void tryRestoreDraft()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('pagehide', onPageHide)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  offDesktopFlush?.()
+  offDesktopFlush = null
   const el = shellRef.value
   if (el) {
     el.removeEventListener('paste', onPasteCapture, true)
@@ -522,10 +687,7 @@ onBeforeUnmount(() => {
     el.removeEventListener('copy', onCopyCapture, true)
   }
   // 还有待写入的草稿：尽量在编辑器销毁前落盘
-  if (draftTimer !== null) {
-    cancelDraftTimer()
-    void persistDraft()
-  }
+  void flushDraft()
   editor.value?.destroy()
   pool.dispose()
 })

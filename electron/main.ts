@@ -48,6 +48,34 @@ let server: ServerHandle | null = null
 let serviceError: string | null = null
 let isQuitting = false
 let balloonShown = false
+let closingToTray = false
+let flushSeq = 0
+
+/** 关闭/退出前请渲染进程把待写草稿冲刷到 IndexedDB；带超时，不阻塞关闭流程太久 */
+function flushRendererDraft(win: BrowserWindow | null, timeoutMs = 1200): Promise<void> {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const id = ++flushSeq
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      ipcMain.removeListener('draft:flush-done', onDone)
+      resolve()
+    }
+    const onDone = (_event: unknown, rid: number) => {
+      if (rid === id) finish()
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    ipcMain.on('draft:flush-done', onDone)
+    try {
+      win.webContents.send('app:flush-draft', id)
+    } catch {
+      finish()
+    }
+  })
+}
 
 /* ---------------- 路径与设置 ---------------- */
 
@@ -216,6 +244,7 @@ function updateSettings(patch: Partial<Settings>): void {
 async function quitApp(): Promise<void> {
   if (isQuitting) return
   isQuitting = true
+  await flushRendererDraft(mainWindow, 1500)
   await stopService()
   if (tray) {
     tray.destroy()
@@ -309,11 +338,18 @@ function createMainWindow(): void {
     if (isQuitting) return
     e.preventDefault()
     if (settings.closeToTray) {
-      mainWindow?.hide()
-      if (!balloonShown) {
-        balloonShown = true
-        showTrayBalloon(APP_NAME, '程序仍在托盘运行，右键托盘图标可退出。')
-      }
+      if (closingToTray) return
+      closingToTray = true
+      // 先让渲染进程把防抖中的草稿落盘，再隐藏到托盘
+      void flushRendererDraft(mainWindow, 800).finally(() => {
+        closingToTray = false
+        if (!mainWindow || mainWindow.isDestroyed()) return
+        mainWindow.hide()
+        if (!balloonShown) {
+          balloonShown = true
+          showTrayBalloon(APP_NAME, '程序仍在托盘运行，右键托盘图标可退出。')
+        }
+      })
     } else {
       void quitApp()
     }
@@ -503,6 +539,29 @@ function registerIpc(): void {
       }
     },
   )
+
+  ipcMain.handle('doc:read-relative', async (_event, basePath: unknown, relPath: unknown) => {
+    if (typeof basePath !== 'string' || typeof relPath !== 'string') return null
+    const baseDir = path.resolve(path.dirname(basePath))
+    let rel = (relPath.split(/[?#]/)[0] ?? '').replace(/\\/g, '/')
+    try {
+      rel = decodeURIComponent(rel)
+    } catch {
+      /* 保留原样 */
+    }
+    rel = rel.replace(/^\.?\//, '')
+    if (!rel || path.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) return null
+    const target = path.resolve(baseDir, rel)
+    if (target !== baseDir && !target.startsWith(baseDir + path.sep)) return null
+    try {
+      const st = await fs.promises.stat(target)
+      if (!st.isFile() || st.size > 80 * 1024 * 1024) return null
+      const data = await fs.promises.readFile(target)
+      return { name: path.basename(target), mime: mimeOf(target), base64: data.toString('base64') }
+    } catch {
+      return null
+    }
+  })
 
   ipcMain.on('link:open', (_event, url: string) => {
     if (typeof url === 'string') openLink(url)

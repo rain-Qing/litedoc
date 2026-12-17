@@ -32,6 +32,12 @@ export interface DesktopSavedFile {
   name: string
 }
 
+export interface DesktopRelativeFile {
+  name: string
+  mime: string
+  base64: string
+}
+
 export interface DesktopBridge {
   isDesktop: true
   openDocument(): Promise<DesktopOpenedDocument | null>
@@ -43,6 +49,10 @@ export interface DesktopBridge {
   openExternal(url: string): void
   getServiceStatus(): Promise<DesktopServiceStatus>
   onServiceStatus(cb: (status: DesktopServiceStatus) => void): () => void
+  /** 主进程请求冲刷草稿（关闭到托盘 / 退出前）；返回取消监听函数 */
+  onFlushDraft(handler: () => Promise<void> | void): () => void
+  /** 读取 Markdown 同目录相对路径资源（用于解析相对路径图片）；找不到或越界返回 null */
+  readRelativeFile(basePath: string, relPath: string): Promise<DesktopRelativeFile | null>
 }
 
 export function getDesktopBridge(): DesktopBridge | null {

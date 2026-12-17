@@ -18,4 +18,19 @@ contextBridge.exposeInMainWorld('litedoc', {
   startService: () => ipcRenderer.invoke('service:start'),
   stopService: () => ipcRenderer.invoke('service:stop'),
   onServiceStatus: (cb: (status: unknown) => void) => on('service-status', cb),
+  onFlushDraft: (handler: () => Promise<void> | void) => {
+    const listener = async (_event: unknown, id: number) => {
+      try {
+        await handler()
+      } catch {
+        /* 草稿冲刷失败不阻塞关闭 */
+      } finally {
+        ipcRenderer.send('draft:flush-done', id)
+      }
+    }
+    ipcRenderer.on('app:flush-draft', listener)
+    return () => ipcRenderer.removeListener('app:flush-draft', listener)
+  },
+  readRelativeFile: (basePath: string, relPath: string) =>
+    ipcRenderer.invoke('doc:read-relative', basePath, relPath),
 })

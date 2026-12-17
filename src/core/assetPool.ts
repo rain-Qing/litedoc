@@ -111,6 +111,11 @@ export class AssetPool {
     return this.addBase64(blob.type || 'application/octet-stream', bytesToBase64(bytes))
   }
 
+  /** 由 blob: URL 反查资源 id（外部地址或未知 URL 返回 null） */
+  idOfBlobUrl(src: string): string | null {
+    return this.blobToId.get(src) ?? null
+  }
+
   /** 把 DOM 里的 src（blob: 或 data:）转成可写入文件的 data: URI；外部 http URL 返回 null */
   srcToDataUri(src: string): string | null {
     if (src.startsWith('data:')) return src

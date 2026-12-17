@@ -5,6 +5,9 @@ import { ENHANCE_SCRIPT } from './enhanceScript'
 export const DOC_GENERATOR = 'LiteDoc 1.0'
 export const DOC_VERSION = '1'
 export const DOC_ARTICLE_CLASS = 'ld-doc'
+/** 草稿快照里的资源占位前缀：`ldasset:<assetId>`（草稿资源按 id 单独存 IndexedDB，增量写入） */
+export const DRAFT_ASSET_PREFIX = 'ldasset:'
+export const DRAFT_ASSET_RE = /ldasset:([0-9a-f]{24})/g
 
 export interface ExportDocOptions {
   title: string
@@ -81,6 +84,10 @@ export function inlineAssets(html: string, pool: AssetPool): string {
 /** 序列化为自包含单文件 HTML */
 export function exportDocument(opts: ExportDocOptions): string {
   const body = inlineAssets(opts.bodyHtml, opts.pool)
+  return wrapDocumentHtml(opts, body)
+}
+
+function wrapDocumentHtml(opts: ExportDocOptions, body: string): string {
   const lang = opts.lang ?? 'zh-CN'
   return [
     '<!doctype html>',
@@ -101,6 +108,30 @@ export function exportDocument(opts: ExportDocOptions): string {
     '</html>',
     '',
   ].join('\n')
+}
+
+/**
+ * 草稿专用序列化：媒体 src/poster 不展开为 data URI，而是写成 `ldasset:<id>` 占位，
+ * 资源本体由调用方按 id 增量写入 IndexedDB，避免每次自动保存都全量重写大体积 base64。
+ * 返回草稿 HTML 与正文实际引用的资源 id 列表。
+ */
+export function exportDraftDocument(opts: ExportDocOptions): { html: string; assetIds: string[] } {
+  const tpl = document.createElement('template')
+  tpl.innerHTML = opts.bodyHtml
+  const used = new Set<string>()
+  for (const el of Array.from(tpl.content.querySelectorAll(ASSET_SELECTOR))) {
+    for (const attr of MEDIA_ATTRS) {
+      const value = el.getAttribute(attr)
+      if (!value) continue
+      const id = opts.pool.idOfBlobUrl(value)
+      if (id) {
+        el.setAttribute(attr, `${DRAFT_ASSET_PREFIX}${id}`)
+        used.add(id)
+      }
+    }
+  }
+  const assetIds = Array.from(used)
+  return { html: wrapDocumentHtml(opts, serializeBlocks(tpl.content)), assetIds }
 }
 
 /** 解析单文件 HTML：提取标题与正文，把 data: 媒体注册进资源池并换成 blob: URL */
