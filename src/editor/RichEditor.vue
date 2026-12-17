@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
@@ -14,6 +14,8 @@ import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
 import { Blink, SyntaxUnderline, TextMask, Wave } from '../core/extensions/syntax'
 import { Sketch, SKETCH_VIEWBOX } from '../core/extensions/sketch'
+import { SearchHighlight, setSearchHighlights } from '../core/extensions/search'
+import { findMatches } from '../core/search'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
@@ -113,6 +115,17 @@ const draftList = ref<DraftRecord[]>([])
 const draftBusy = ref(false)
 const draftNotice = ref('')
 
+/* ---------------- 查找替换状态 ---------------- */
+const searchOpen = ref(false)
+const findInput = ref<HTMLInputElement | null>(null)
+const replaceInput = ref<HTMLInputElement | null>(null)
+const searchQuery = ref('')
+const replaceQuery = ref('')
+const searchMatchCase = ref(false)
+const searchMatches = ref<{ from: number; to: number }[]>([])
+const searchCurrent = ref(-1)
+let searchScrollRaf: number | null = null
+
 function saveActiveDraftId() {
   try {
     localStorage.setItem(ACTIVE_DRAFT_KEY, activeDraftId)
@@ -151,6 +164,7 @@ const editor = useEditor({
     Wave,
     Blink,
     TextMask,
+    SearchHighlight,
     Placeholder.configure({ placeholder: '开始写作…' }),
     CharacterCount,
     TableKit.configure({ table: { resizable: true } }),
@@ -194,6 +208,7 @@ const editor = useEditor({
   onUpdate: () => {
     if (applying) return
     markDirty()
+    if (searchOpen.value) refreshSearch(false)
   },
 })
 
@@ -356,6 +371,7 @@ async function loadDraftRecord(draft: DraftRecord) {
     applying = false
   }
   replacePool(nextPool)
+  closeSearchPanel()
   fileHandle = null
   desktopPath = null
   try {
@@ -403,6 +419,7 @@ function resetBlankDocument() {
     applying = false
   }
   replacePool(nextPool)
+  closeSearchPanel()
   fileHandle = null
   desktopPath = null
   dirty.value = false
@@ -443,6 +460,7 @@ async function openFromFile(file: File, handle: FileSystemFileHandle | null, dPa
     applying = false
   }
   replacePool(nextPool)
+  closeSearchPanel()
   fileHandle = handle
   desktopPath = dPath
   dirty.value = false
@@ -520,6 +538,7 @@ async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = [], dP
     applying = false
   }
   replacePool(nextPool)
+  closeSearchPanel()
   fileHandle = null
   desktopPath = dPath
   await discardPersistedDraft()
@@ -621,6 +640,114 @@ function saveDocumentAs(): Promise<boolean> {
   return saveDocument(true)
 }
 
+/* ---------------- 查找与替换 ---------------- */
+
+const searchSummary = computed(() => {
+  if (!searchQuery.value) return ''
+  if (!searchMatches.value.length) return '无匹配'
+  return `${searchCurrent.value + 1}/${searchMatches.value.length}`
+})
+
+function scrollToCurrentSearchMatch() {
+  if (searchScrollRaf !== null) cancelAnimationFrame(searchScrollRaf)
+  searchScrollRaf = requestAnimationFrame(() => {
+    searchScrollRaf = null
+    const el = editor.value?.view.dom.querySelector('.ld-search-current')
+    if (el && typeof (el as HTMLElement).scrollIntoView === 'function') {
+      ;(el as HTMLElement).scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  })
+}
+
+function applySearchHighlights() {
+  const ed = editor.value
+  if (!ed) return
+  setSearchHighlights(ed.view, searchMatches.value, searchCurrent.value)
+  if (searchCurrent.value >= 0 && searchMatches.value.length) scrollToCurrentSearchMatch()
+}
+
+function refreshSearch(resetCurrent: boolean) {
+  const ed = editor.value
+  if (!ed) return
+  const q = searchQuery.value
+  if (!q) {
+    searchMatches.value = []
+    searchCurrent.value = -1
+    setSearchHighlights(ed.view, [], -1)
+    return
+  }
+  const matches = findMatches(ed.state.doc, q, searchMatchCase.value)
+  searchMatches.value = matches
+  if (!matches.length) {
+    searchCurrent.value = -1
+    setSearchHighlights(ed.view, [], -1)
+    return
+  }
+  if (resetCurrent || searchCurrent.value < 0 || searchCurrent.value >= matches.length) searchCurrent.value = 0
+  applySearchHighlights()
+}
+
+function selectedSearchText(): string {
+  const ed = editor.value
+  if (!ed) return ''
+  const { from, to, empty } = ed.state.selection
+  if (empty) return ''
+  const text = ed.state.doc.textBetween(from, to, ' ').trim()
+  return text && text.length <= 80 && !text.includes('\n') ? text : ''
+}
+
+function openFindPanel(focusReplace = false) {
+  searchOpen.value = true
+  const sel = selectedSearchText()
+  if (sel) searchQuery.value = sel
+  void nextTick(() => {
+    refreshSearch(Boolean(sel))
+    const target = focusReplace ? replaceInput.value : findInput.value
+    target?.focus()
+    target?.select()
+  })
+}
+
+function closeSearchPanel() {
+  searchOpen.value = false
+  if (searchScrollRaf !== null) {
+    cancelAnimationFrame(searchScrollRaf)
+    searchScrollRaf = null
+  }
+  const ed = editor.value
+  if (ed) setSearchHighlights(ed.view, [], -1)
+}
+
+function nextSearchMatch(delta: number) {
+  if (!searchMatches.value.length) {
+    refreshSearch(true)
+    return
+  }
+  const len = searchMatches.value.length
+  searchCurrent.value = (searchCurrent.value + delta + len) % len
+  applySearchHighlights()
+}
+
+function replaceCurrentMatch() {
+  const ed = editor.value
+  const m = searchMatches.value[searchCurrent.value]
+  if (!ed || !m) return
+  ed.view.dispatch(ed.state.tr.insertText(replaceQuery.value, m.from, m.to))
+  refreshSearch(false)
+}
+
+function replaceAllMatches() {
+  const ed = editor.value
+  const matches = searchMatches.value
+  if (!ed || !matches.length) return
+  const tr = ed.state.tr
+  for (let i = matches.length - 1; i >= 0; i--) {
+    tr.insertText(replaceQuery.value, matches[i].from, matches[i].to)
+  }
+  ed.view.dispatch(tr)
+  refreshSearch(true)
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return
   const key = e.key.toLowerCase()
@@ -630,8 +757,21 @@ function onKeydown(e: KeyboardEvent) {
   } else if (key === 'o' && !e.shiftKey) {
     e.preventDefault()
     void openDocument()
+  } else if (key === 'f' && !e.shiftKey) {
+    e.preventDefault()
+    openFindPanel(false)
+  } else if (key === 'h' && !e.shiftKey) {
+    e.preventDefault()
+    openFindPanel(true)
   }
 }
+
+watch(searchQuery, () => {
+  if (searchOpen.value) refreshSearch(true)
+})
+watch(searchMatchCase, () => {
+  if (searchOpen.value) refreshSearch(true)
+})
 
 /* ---------------- 编辑器工具栏 ---------------- */
 
@@ -1151,6 +1291,38 @@ defineExpose({
       <button title="插入视频" @click="videoInput?.click()">视频</button>
       <button :class="{ on: editor.isActive('textMask') }" title="给选中文字打码（隐藏显示，点击可查看）" @click="editor.chain().focus().toggleMark('textMask').run()">打码</button>
       <button title="插入块级涂鸦（内联 SVG）" @click="openSketchDialog">涂鸦</button>
+      <button title="查找与替换 (Ctrl+F / Ctrl+H)" @click="openFindPanel()">查找</button>
+    </div>
+
+    <div v-if="searchOpen" class="find-panel" @keydown.esc.stop.prevent="closeSearchPanel">
+      <div class="find-row">
+        <input
+          ref="findInput"
+          v-model="searchQuery"
+          class="find-input"
+          type="text"
+          placeholder="查找内容"
+          @keydown.enter.prevent="nextSearchMatch($event.shiftKey ? -1 : 1)"
+        />
+        <span class="find-count">{{ searchSummary }}</span>
+        <button :class="{ on: searchMatchCase }" title="区分大小写" @click="searchMatchCase = !searchMatchCase">Aa</button>
+        <button :disabled="!searchMatches.length" title="上一个 (Shift+Enter)" @click="nextSearchMatch(-1)">↑</button>
+        <button :disabled="!searchMatches.length" title="下一个 (Enter)" @click="nextSearchMatch(1)">↓</button>
+        <span class="spacer" />
+        <button title="关闭 (Esc)" @click="closeSearchPanel">✕</button>
+      </div>
+      <div class="find-row">
+        <input
+          ref="replaceInput"
+          v-model="replaceQuery"
+          class="find-input"
+          type="text"
+          placeholder="替换为"
+          @keydown.enter.prevent="replaceCurrentMatch"
+        />
+        <button :disabled="!searchMatches.length" title="替换当前匹配" @click="replaceCurrentMatch">替换</button>
+        <button :disabled="!searchMatches.length" title="替换全部匹配" @click="replaceAllMatches">全部替换</button>
+      </div>
     </div>
 
     <EditorContent class="editor-content" :editor="editor" />
