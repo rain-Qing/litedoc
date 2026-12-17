@@ -41,7 +41,7 @@ Vue 3 · Vite · TypeScript · TipTap（ProseMirror）· markdown-it · Electron
 
 ## 设计文档
 
-见 [docs/设计文档.md](docs/设计文档.md)：定位与边界、核心决策、单文件 HTML 格式规范、功能分期、媒体管线与已知限制。
+见 [docs/设计文档.md](docs/设计文档.md)：定位与边界、核心决策、单文件 HTML 格式规范、功能分期、媒体管线与已知限制；以及 [docs/进度与交接.md](docs/进度与交接.md)：当前进度、代码地图、已验证项、后续计划与交接注意事项。
 
 ## 许可证
 
