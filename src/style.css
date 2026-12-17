@@ -96,8 +96,6 @@ body {
   align-items: center;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
-  position: sticky;
-  top: 49px;
   background: var(--paper);
 }
 
@@ -156,9 +154,11 @@ body {
 .editor-content .ProseMirror mark { background: #ffe58a; padding: 0 1px; border-radius: 2px; }
 
 .editor-content .ProseMirror .ld-wave { text-decoration: underline wavy #e5484d; text-underline-offset: 3px; }
-.editor-content .ProseMirror .ld-blink { animation: ld-blink 1.2s steps(2, start) infinite; }
-@keyframes ld-blink { to { visibility: hidden; } }
-@media (prefers-reduced-motion: reduce) { .editor-content .ProseMirror .ld-blink { animation: none; } }
+.editor-content .ProseMirror .ld-blink { animation: ld-blink 1.2s linear infinite; }
+@keyframes ld-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.12; }
+}
 
 .editor-content .ProseMirror hr { border: none; border-top: 1px solid var(--line); margin: 1.2em 0; }
 
