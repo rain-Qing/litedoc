@@ -61,6 +61,7 @@ body {
 }
 
 .topbar button:hover { background: #f1f1ee; }
+.topbar button.on { background: #fdebd0; border-color: #f3d3a3; color: #8a4b00; }
 
 .topbar-sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
 
@@ -81,7 +82,67 @@ body {
 
 .topbar .service-chip.on:hover { background: #dcfce7; }
 
-.page { max-width: 860px; margin: 24px auto 48px; padding: 0 16px; }
+.page { max-width: 1120px; margin: 24px auto 48px; padding: 0 16px; }
+
+.editor-with-outline {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.editor-with-outline.outline-open { max-width: 1120px; }
+.editor-main { flex: 1 1 auto; min-width: 0; }
+
+.outline-panel {
+  flex: 0 0 220px;
+  position: sticky;
+  top: 49px;
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+.outline-title {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 2px 8px 8px;
+  color: var(--text);
+}
+.outline-empty {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 8px;
+}
+.outline-item {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.outline-item:hover { background: #f1f1ee; }
+.outline-item.on { background: #fdebd0; color: #8a4b00; }
+.outline-level-2 { padding-left: 20px; }
+.outline-level-3 { padding-left: 32px; font-size: 12px; color: var(--muted); }
+.outline-level-3.on { color: #8a4b00; }
+
+@media (max-width: 900px) {
+  .editor-with-outline.outline-open { flex-direction: column; }
+  .outline-panel { position: static; flex: none; width: 100%; max-height: 220px; order: -1; }
+}
 
 .editor-shell {
   background: var(--paper);
@@ -221,9 +282,9 @@ body {
 }
 
 .status {
-  max-width: 860px;
-  margin: 8px auto 0;
-  padding: 0 20px;
+  max-width: none;
+  margin: 8px 0 0;
+  padding: 0 4px;
   color: var(--muted);
   font-size: 12px;
   text-align: right;

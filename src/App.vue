@@ -50,6 +50,7 @@ onBeforeUnmount(() => {
     />
     <span class="file-state">{{ editorRef?.dirty ? '● 未保存' : editorRef?.fileName }}</span>
     <span class="spacer" />
+    <button :class="{ on: editorRef?.outlineOpen }" title="显示/隐藏大纲目录" @click="editorRef?.toggleOutline()">大纲</button>
     <button title="草稿管理（自动保存草稿、另存为草稿、打开/删除）" @click="editorRef?.openDraftManager()">草稿</button>
     <button title="新建空白文档" @click="editorRef?.newDocument()">新建</button>
     <button title="打开本地 .html / .md 文档 (Ctrl+O)" @click="editorRef?.openDocument()">打开</button>

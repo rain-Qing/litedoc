@@ -16,6 +16,7 @@ import { Blink, SyntaxUnderline, TextMask, Wave } from '../core/extensions/synta
 import { Sketch, SKETCH_VIEWBOX } from '../core/extensions/sketch'
 import { SearchHighlight, setSearchHighlights } from '../core/extensions/search'
 import { findMatches } from '../core/search'
+import { computeDocStats, extractOutline, type DocStats, type OutlineEntry } from '../core/editorMeta'
 import { makeVideoPoster, mediaKindOf, prepareImage } from '../core/media'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
@@ -126,6 +127,12 @@ const searchMatches = ref<{ from: number; to: number }[]>([])
 const searchCurrent = ref(-1)
 let searchScrollRaf: number | null = null
 
+/* ---------------- 大纲与字数统计状态 ---------------- */
+const outlineOpen = ref(false)
+const outlineEntries = ref<OutlineEntry[]>([])
+const activeOutlinePos = ref(-1)
+const docStats = ref<DocStats>({ chars: 0, selectedChars: 0, paragraphs: 0 })
+
 function saveActiveDraftId() {
   try {
     localStorage.setItem(ACTIVE_DRAFT_KEY, activeDraftId)
@@ -205,10 +212,16 @@ const editor = useEditor({
       return true
     },
   },
+  onCreate: () => refreshEditorMeta(),
+  onSelectionUpdate: () => {
+    updateActiveOutline()
+    refreshDocStats()
+  },
   onUpdate: () => {
     if (applying) return
     markDirty()
     if (searchOpen.value) refreshSearch(false)
+    refreshEditorMeta()
   },
 })
 
@@ -372,6 +385,7 @@ async function loadDraftRecord(draft: DraftRecord) {
   }
   replacePool(nextPool)
   closeSearchPanel()
+  refreshEditorMeta()
   fileHandle = null
   desktopPath = null
   try {
@@ -420,6 +434,7 @@ function resetBlankDocument() {
   }
   replacePool(nextPool)
   closeSearchPanel()
+  refreshEditorMeta()
   fileHandle = null
   desktopPath = null
   dirty.value = false
@@ -461,6 +476,7 @@ async function openFromFile(file: File, handle: FileSystemFileHandle | null, dPa
   }
   replacePool(nextPool)
   closeSearchPanel()
+  refreshEditorMeta()
   fileHandle = handle
   desktopPath = dPath
   dirty.value = false
@@ -539,6 +555,7 @@ async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = [], dP
   }
   replacePool(nextPool)
   closeSearchPanel()
+  refreshEditorMeta()
   fileHandle = null
   desktopPath = dPath
   await discardPersistedDraft()
@@ -638,6 +655,56 @@ async function saveDocument(forceDialog = false): Promise<boolean> {
 
 function saveDocumentAs(): Promise<boolean> {
   return saveDocument(true)
+}
+
+/* ---------------- 大纲与字数统计 ---------------- */
+
+function refreshOutline() {
+  const ed = editor.value
+  if (!ed) return
+  outlineEntries.value = extractOutline(ed.state.doc)
+  updateActiveOutline()
+}
+
+function updateActiveOutline() {
+  const ed = editor.value
+  if (!ed) return
+  let active = -1
+  for (const entry of outlineEntries.value) {
+    if (entry.pos < ed.state.selection.from) active = entry.pos
+    else break
+  }
+  activeOutlinePos.value = active
+}
+
+function refreshDocStats() {
+  const ed = editor.value
+  if (!ed) return
+  const { from, to, empty } = ed.state.selection
+  docStats.value = computeDocStats(ed.state.doc, {
+    chars: ed.storage.characterCount?.characters?.() ?? ed.state.doc.textContent.length,
+    from,
+    to,
+    empty,
+  })
+}
+
+function refreshEditorMeta() {
+  refreshOutline()
+  refreshDocStats()
+}
+
+function toggleOutline() {
+  outlineOpen.value = !outlineOpen.value
+  if (outlineOpen.value) refreshEditorMeta()
+}
+
+function jumpToHeading(entry: OutlineEntry) {
+  const ed = editor.value
+  if (!ed) return
+  const target = Math.min(entry.pos + 1, ed.state.doc.content.size)
+  ed.chain().focus().setTextSelection(target).scrollIntoView().run()
+  activeOutlinePos.value = entry.pos
 }
 
 /* ---------------- 查找与替换 ---------------- */
@@ -1232,11 +1299,15 @@ defineExpose({
   saveDocumentAs,
   exportMarkdownFile,
   openDraftManager,
+  outlineOpen,
+  toggleOutline,
 })
 </script>
 
 <template>
-  <div ref="shellRef" class="editor-shell">
+  <div class="editor-with-outline" :class="{ 'outline-open': outlineOpen }">
+    <div class="editor-main">
+      <div ref="shellRef" class="editor-shell">
     <div v-if="editor" class="toolbar">
       <button title="撤销" @click="editor.chain().focus().undo().run()">↶</button>
       <button title="重做" @click="editor.chain().focus().redo().run()">↷</button>
@@ -1385,7 +1456,24 @@ defineExpose({
     <input ref="audioInput" type="file" accept="audio/*" multiple hidden @change="onFilePicked" />
     <input ref="videoInput" type="file" accept="video/*" multiple hidden @change="onFilePicked" />
   </div>
-  <footer class="status">
-    <span>{{ editor?.storage.characterCount.characters() ?? 0 }} 字</span>
-  </footer>
+      <footer class="status">
+        <span>{{ docStats.chars }} 字 · {{ docStats.paragraphs }} 段</span>
+        <span v-if="docStats.selectedChars > 0"> · 选中 {{ docStats.selectedChars }} 字</span>
+      </footer>
+    </div>
+    <aside v-if="outlineOpen" class="outline-panel">
+      <div class="outline-title">大纲</div>
+      <div v-if="!outlineEntries.length" class="outline-empty">暂无标题</div>
+      <button
+        v-for="entry in outlineEntries"
+        :key="entry.pos"
+        class="outline-item"
+        :class="[`outline-level-${entry.level}`, { on: entry.pos === activeOutlinePos }]"
+        :title="entry.text"
+        @click="jumpToHeading(entry)"
+      >
+        {{ entry.text }}
+      </button>
+    </aside>
+  </div>
 </template>
