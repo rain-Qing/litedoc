@@ -813,17 +813,42 @@ body {
 .sketch-color input[type="color"] { width: 28px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 /* ---------------- 查找替换 ---------------- */
 .find-panel {
-  position: sticky;
-  top: 72px;
-  z-index: 9;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  position: fixed;
+  top: 96px;
+  right: 28px;
+  width: min(420px, calc(100vw - 24px));
+  z-index: 55;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.find-head {
+  display: flex;
+  align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  background: var(--paper-2);
+  font-size: 12px;
+  color: var(--muted);
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+  margin: -2px -2px 0;
+  padding: 2px 2px 4px;
   border-bottom: 1px solid var(--line);
 }
+.find-grip { letter-spacing: -2px; opacity: 0.7; }
+.find-title { font-weight: 600; color: var(--text); }
+.find-head button {
+  padding: 2px 6px;
+  font-size: 12px;
+  border-color: transparent;
+  background: transparent;
+}
+.find-head button:hover { background: var(--hover); }
 .find-row {
   display: flex;
   align-items: center;
@@ -862,6 +887,13 @@ body {
 .find-panel button:hover:not(:disabled) { background: var(--hover); }
 .find-panel button:disabled { opacity: 0.45; cursor: default; }
 .find-panel button.on { background: var(--accent-soft); border-color: var(--accent-soft-border); color: var(--accent-ink); }
+.find-panel .find-head button {
+  padding: 2px 6px;
+  font-size: 12px;
+  border-color: transparent;
+  background: transparent;
+}
+.find-panel .find-head button:hover:not(:disabled) { background: var(--hover); }
 .editor-content .ProseMirror .ld-search-hit {
   background: rgba(250, 204, 21, 0.42);
   border-radius: 2px;

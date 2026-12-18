@@ -136,6 +136,55 @@ const searchMatches = ref<{ from: number; to: number }[]>([])
 const searchCurrent = ref(-1)
 let searchScrollRaf: number | null = null
 
+/* 查找悬浮窗：可拖动、记住本次会话位置 */
+const findPanelRef = ref<HTMLElement | null>(null)
+const findPanelPos = reactive<{ x: number | null; y: number | null }>({ x: null, y: null })
+const findPanelStyle = computed(() =>
+  findPanelPos.x === null || findPanelPos.y === null
+    ? {}
+    : { left: `${findPanelPos.x}px`, top: `${findPanelPos.y}px`, right: 'auto' },
+)
+let findDragOffset: { dx: number; dy: number } | null = null
+
+function clampFindPanel(x: number, y: number): { x: number; y: number } {
+  const el = findPanelRef.value
+  const w = el?.offsetWidth ?? 360
+  const h = el?.offsetHeight ?? 160
+  const maxX = Math.max(8, window.innerWidth - w - 8)
+  const maxY = Math.max(8, window.innerHeight - h - 8)
+  return { x: Math.min(Math.max(8, x), maxX), y: Math.min(Math.max(8, y), maxY) }
+}
+
+function startFindDrag(e: PointerEvent) {
+  if (e.button !== 0) return
+  if ((e.target as HTMLElement | null)?.closest('button, input')) return
+  const el = findPanelRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const start = clampFindPanel(rect.left, rect.top)
+  findPanelPos.x = start.x
+  findPanelPos.y = start.y
+  findDragOffset = { dx: e.clientX - start.x, dy: e.clientY - start.y }
+  window.addEventListener('pointermove', onFindDrag)
+  window.addEventListener('pointerup', stopFindDrag)
+  window.addEventListener('pointercancel', stopFindDrag)
+  e.preventDefault()
+}
+
+function onFindDrag(e: PointerEvent) {
+  if (!findDragOffset) return
+  const p = clampFindPanel(e.clientX - findDragOffset.dx, e.clientY - findDragOffset.dy)
+  findPanelPos.x = p.x
+  findPanelPos.y = p.y
+}
+
+function stopFindDrag() {
+  findDragOffset = null
+  window.removeEventListener('pointermove', onFindDrag)
+  window.removeEventListener('pointerup', stopFindDrag)
+  window.removeEventListener('pointercancel', stopFindDrag)
+}
+
 /* ---------------- 大纲与字数统计状态 ---------------- */
 const outlineOpen = ref(false)
 const outlineEntries = ref<OutlineEntry[]>([])
@@ -1381,6 +1430,11 @@ function openFindPanel(focusReplace = false) {
   if (sel) searchQuery.value = sel
   void nextTick(() => {
     refreshSearch(Boolean(sel))
+    if (findPanelPos.x !== null && findPanelPos.y !== null) {
+      const p = clampFindPanel(findPanelPos.x, findPanelPos.y)
+      findPanelPos.x = p.x
+      findPanelPos.y = p.y
+    }
     const target = focusReplace ? replaceInput.value : findInput.value
     target?.focus()
     target?.select()
@@ -2006,6 +2060,20 @@ function menuReplace() {
   openFindPanel(true)
 }
 
+/* ---- 顶部“编辑/视图”菜单：裁剪、资源 ---- */
+
+function menuCropImage() {
+  if (!selectedImage.value) {
+    showPasteNotice('请先点击选中要裁剪的图片')
+    return
+  }
+  openCropDialog()
+}
+
+function menuResource() {
+  openResourcePanel()
+}
+
 /* ---- 顶部“插入”菜单命令 ---- */
 
 function menuInsertImage() {
@@ -2208,6 +2276,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('mousedown', onColorPopMouseDown)
   document.removeEventListener('keydown', onColorPopKeydown)
+  stopFindDrag()
   lineResizeObserver?.disconnect()
   lineResizeObserver = null
   if (lineRaf !== null) {
@@ -2256,6 +2325,8 @@ defineExpose({
   menuClipboard,
   menuFind,
   menuReplace,
+  menuCropImage,
+  menuResource,
   menuInsertImage,
   menuInsertAudio,
   menuInsertVideo,
@@ -2340,13 +2411,23 @@ defineExpose({
       <button :class="{ on: editor.isActive('taskList') }" title="任务列表" @click="editor.chain().focus().toggleTaskList().run()">☑ 任务</button>
       <button :class="{ on: editor.isActive('blockquote') }" title="引用" @click="editor.chain().focus().toggleBlockquote().run()">引用</button>
       <button :class="{ on: editor.isActive('codeBlock') }" title="代码块" @click="editor.chain().focus().toggleCodeBlock().run()">代码块</button>
-      <span class="sep" />
-      <button :disabled="!selectedImage" title="裁剪选中的图片（先点击选中图片）" @click="openCropDialog">裁剪</button>
-      <button title="查找与替换 (Ctrl+F / Ctrl+H)" @click="openFindPanel()">查找</button>
-      <button title="文档资源管理" @click="openResourcePanel()">资源</button>
     </div>
 
-    <div v-if="searchOpen" class="find-panel" @keydown.esc.stop.prevent="closeSearchPanel">
+    <div
+      v-if="searchOpen"
+      ref="findPanelRef"
+      class="find-panel"
+      :style="findPanelStyle"
+      role="dialog"
+      aria-label="查找与替换"
+      @keydown.esc.stop.prevent="closeSearchPanel"
+    >
+      <div class="find-head" title="按住拖动悬浮窗" @pointerdown="startFindDrag">
+        <span class="find-grip" aria-hidden="true">⋮⋮</span>
+        <span class="find-title">查找与替换</span>
+        <span class="spacer" />
+        <button title="关闭 (Esc)" @click="closeSearchPanel">✕</button>
+      </div>
       <div class="find-row">
         <input
           ref="findInput"
@@ -2360,8 +2441,6 @@ defineExpose({
         <button :class="{ on: searchMatchCase }" title="区分大小写" @click="searchMatchCase = !searchMatchCase">Aa</button>
         <button :disabled="!searchMatches.length" title="上一个 (Shift+Enter)" @click="nextSearchMatch(-1)">↑</button>
         <button :disabled="!searchMatches.length" title="下一个 (Enter)" @click="nextSearchMatch(1)">↓</button>
-        <span class="spacer" />
-        <button title="关闭 (Esc)" @click="closeSearchPanel">✕</button>
       </div>
       <div class="find-row">
         <input

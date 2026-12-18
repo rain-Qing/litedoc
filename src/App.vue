@@ -95,6 +95,8 @@ const menus = computed<{ name: string; items: MenuItem[] }[]>(() => {
         { sep: true },
         { label: '查找', shortcut: 'Ctrl+F', action: () => ed()?.menuFind() },
         { label: '替换', shortcut: 'Ctrl+H', action: () => ed()?.menuReplace() },
+        { sep: true },
+        { label: '裁剪图片…', action: () => ed()?.menuCropImage() },
       ],
     },
     {
@@ -113,6 +115,7 @@ const menus = computed<{ name: string; items: MenuItem[] }[]>(() => {
       name: '视图',
       items: [
         { label: '大纲目录', checked: () => !!ed()?.outlineOpen, action: () => ed()?.toggleOutline() },
+        { label: '资源管理…', action: () => ed()?.menuResource() },
         { label: '行号', checked: () => !!ed()?.lineNumbersOn, action: () => ed()?.toggleLineNumbers() },
         { sep: true },
         { label: '深色模式', checked: () => theme.value === 'dark', action: onToggleTheme },
