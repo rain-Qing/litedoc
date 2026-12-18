@@ -19,6 +19,8 @@ function openHelp() {
   win.document.close()
   win.focus()
 }
+
+defineExpose({ openHelp })
 </script>
 
 <template>

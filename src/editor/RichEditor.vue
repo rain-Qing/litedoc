@@ -1344,6 +1344,9 @@ function onKeydown(e: KeyboardEvent) {
   } else if (key === 'h' && !e.shiftKey) {
     e.preventDefault()
     openFindPanel(true)
+  } else if (key === 'n' && !e.shiftKey) {
+    e.preventDefault()
+    void newDocument()
   }
 }
 
@@ -1709,6 +1712,52 @@ watch(
   { flush: 'sync' },
 )
 
+/* ---------------- 顶部菜单命令 ---------------- */
+
+/** 在标签页标题处改名：同步文档标题与建议文件名，并标记为未保存 */
+function renameActiveTab(raw: string) {
+  const title = raw.trim().replace(/[\\/:*?"<>|]/g, '_') || '未命名文档'
+  const ext = /\.md$/i.test(fileName.value) ? '.md' : '.html'
+  const name = ensureHtmlName(title).replace(/\.html?$/i, ext)
+  if (title === docTitle.value && name === fileName.value) return
+  docTitle.value = title
+  fileName.value = name
+  markDirty()
+  syncActiveTabMeta()
+  persistTabsNow()
+}
+
+function menuUndo() {
+  editor.value?.chain().focus().undo().run()
+}
+
+function menuRedo() {
+  editor.value?.chain().focus().redo().run()
+}
+
+function menuSelectAll() {
+  editor.value?.chain().focus().selectAll().run()
+}
+
+function menuClipboard(kind: 'cut' | 'copy' | 'paste') {
+  const ed = editor.value
+  if (!ed) return
+  ed.commands.focus()
+  try {
+    document.execCommand(kind)
+  } catch {
+    /* 忽略：部分浏览器禁止脚本触发剪贴板命令 */
+  }
+}
+
+function menuFind() {
+  openFindPanel(false)
+}
+
+function menuReplace() {
+  openFindPanel(true)
+}
+
 function onPageHide() {
   void flushDraft()
 }
@@ -1909,6 +1958,13 @@ defineExpose({
   openDraftManager,
   outlineOpen,
   toggleOutline,
+  renameActiveTab,
+  menuUndo,
+  menuRedo,
+  menuSelectAll,
+  menuClipboard,
+  menuFind,
+  menuReplace,
 })
 </script>
 
