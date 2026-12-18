@@ -25,7 +25,6 @@ import { pdfFileName } from '../core/pdfExport'
 import { DRAFT_ASSET_PREFIX, DRAFT_ASSET_RE, exportDocument, exportDraftDocument, importDocument, materializeAssets } from '../core/documentFile'
 import { downloadFile, ensureHtmlName, pickOpenFile, saveDocumentFile } from '../io/fileAccess'
 import {
-  AUTOSAVE_KEY,
   ACTIVE_DRAFT_KEY,
   clearDraft,
   listDraftAssetIds,
@@ -38,6 +37,7 @@ import {
   saveDraftAssets,
   type DraftRecord,
 } from '../io/draftStore'
+import { loadTabsState, persistTabsState, type DocTabMeta } from '../io/tabsStore'
 import { htmlToMarkdown, markdownToHtml } from '../io/markdown'
 import { getDesktopBridge } from '../platform/bridge'
 import { DOMSerializer } from '@tiptap/pm/model'
@@ -114,8 +114,12 @@ let draftTimer: number | null = null
 let draftDirty = false
 /** 本会话已写入草稿资源库的资源 id（增量写入，避免重复写大体积 base64） */
 let draftAssetIds = new Set<string>()
-/** 当前正在编辑的草稿 id（默认自动保存槽位；打开草稿管理中的其它草稿时切换） */
-let activeDraftId = AUTOSAVE_KEY
+/** 当前活动标签页的草稿 id（与 IndexedDB 草稿记录共用同一 id） */
+const tabs = ref<DocTabMeta[]>([])
+const activeTabId = ref('')
+const tabBusy = ref(false)
+/** 网页版当前各标签页的 FileSystemFileHandle（仅内存） */
+const tabHandles = new Map<string, FileSystemFileHandle>()
 const draftManagerOpen = ref(false)
 const draftList = ref<DraftRecord[]>([])
 const draftBusy = ref(false)
@@ -309,12 +313,41 @@ function showPasteNotice(message: string) {
   }, 6000)
 }
 
-function saveActiveDraftId() {
+/* ---------------- 标签页状态 ---------------- */
+
+function persistTabsNow() {
+  persistTabsState(tabs.value, activeTabId.value)
   try {
-    localStorage.setItem(ACTIVE_DRAFT_KEY, activeDraftId)
+    if (activeTabId.value) localStorage.setItem(ACTIVE_DRAFT_KEY, activeTabId.value)
   } catch {
     /* 忽略 */
   }
+}
+
+/** 把当前编辑器的标题 / 文件名 / 未保存状态同步到活动标签页（有变化时才写 localStorage） */
+function syncActiveTabMeta() {
+  const tab = tabs.value.find((t) => t.id === activeTabId.value)
+  if (!tab) return
+  const title = docTitle.value.trim() || '未命名文档'
+  const name = fileName.value || '未命名文档.html'
+  if (tab.title === title && tab.fileName === name && tab.dirty === dirty.value && tab.desktopPath === desktopPath) {
+    return
+  }
+  tab.title = title
+  tab.fileName = name
+  tab.dirty = dirty.value
+  tab.desktopPath = desktopPath
+  persistTabsNow()
+}
+
+/** 把当前标签页状态落到标签列表并冲刷草稿（切换 / 新建 / 打开前调用） */
+async function parkActiveTab(): Promise<void> {
+  syncActiveTabMeta()
+  if (!activeTabId.value) return
+  // 切走前必须落盘一次：即使标签页处于“已保存/未改动”状态，草稿库里也要有它的最新内容，
+  // 否则切回来时找不到草稿会被重置成空白。
+  draftDirty = true
+  await flushDraft()
 }
 
 function formatDraftTime(ts: number): string {
@@ -413,11 +446,6 @@ function baseName(name: string): string {
   return name.replace(/\.[^.]+$/, '')
 }
 
-function confirmDiscard(): boolean {
-  if (!dirty.value) return true
-  return window.confirm('当前文档有未保存的修改，继续将丢失这些修改。确定继续？')
-}
-
 function cancelDraftTimer() {
   if (draftTimer !== null) {
     clearTimeout(draftTimer)
@@ -429,6 +457,7 @@ function cancelDraftTimer() {
 function markDirty() {
   dirty.value = true
   draftDirty = true
+  syncActiveTabMeta()
   scheduleDraftSave()
 }
 
@@ -478,7 +507,8 @@ async function composeDraftRecord(id: string): Promise<{ record: DraftRecord; as
 /** 把草稿快照与尚未落盘的资源增量写入 IndexedDB（失败不影响编辑，保留 draftDirty 待下次重试） */
 async function doPersistDraft() {
   try {
-    const built = await composeDraftRecord(activeDraftId)
+    if (!activeTabId.value) return
+    const built = await composeDraftRecord(activeTabId.value)
     if (!built) return
     await saveDraft(built.record)
     // 快照落盘后再清理所有草稿都不再引用的资源，避免影响其它已保存草稿
@@ -501,16 +531,13 @@ async function flushDraft(): Promise<void> {
   await persistDraft()
 }
 
-/** 清掉当前正在编辑的已落盘草稿与不再被引用的草稿资源（其它草稿保留） */
-async function discardPersistedDraft() {
-  const clearingId = activeDraftId
-  activeDraftId = AUTOSAVE_KEY
-  saveActiveDraftId()
+/** 关闭/删除某个标签页时清掉它的草稿记录，并更新资源缓存 */
+async function clearTabDraft(id: string) {
   cancelDraftTimer()
   draftDirty = false
   try {
     await persistChain
-    await clearDraft(clearingId)
+    await clearDraft(id)
     try {
       draftAssetIds = new Set(await listDraftAssetIds())
     } catch {
@@ -519,7 +546,6 @@ async function discardPersistedDraft() {
   } catch {
     /* 忽略 */
   }
-  if (draftManagerOpen.value) void refreshDrafts()
 }
 
 /** 把草稿 HTML 里的 ldasset:<id> 占位还原成资源池里的 blob: URL（同时把资源注册进新资源池） */
@@ -544,8 +570,37 @@ function replacePool(next: AssetPool) {
   old.dispose()
 }
 
-/** 把指定草稿记录加载进编辑器 */
-async function loadDraftRecord(draft: DraftRecord) {
+/** 把解析好的正文与资源池装入编辑器（不决定 dirty 状态，由调用方设置） */
+async function mountDocument(bodyHtml: string, nextPool: AssetPool, title: string, name: string): Promise<boolean> {
+  const ed = editor.value
+  if (!ed) {
+    nextPool.dispose()
+    return false
+  }
+  applying = true
+  try {
+    ed.commands.setContent(bodyHtml, { emitUpdate: false })
+    docTitle.value = title || '未命名文档'
+    fileName.value = name || '未命名文档.html'
+  } finally {
+    applying = false
+  }
+  replacePool(nextPool)
+  closeSearchPanel()
+  closeResourcePanel()
+  refreshEditorMeta()
+  cancelDraftTimer()
+  draftDirty = false
+  try {
+    draftAssetIds = new Set(await listDraftAssetIds())
+  } catch {
+    draftAssetIds = new Set()
+  }
+  return true
+}
+
+/** 把指定草稿记录加载进编辑器；dirtyAfter 决定标签页状态点（草稿恢复 / 打开草稿默认黄色未保存） */
+async function loadDraftRecord(draft: DraftRecord, dirtyAfter = true) {
   const ed = editor.value
   if (!ed) return
   const nextPool = new AssetPool()
@@ -557,31 +612,160 @@ async function loadDraftRecord(draft: DraftRecord) {
     nextPool.dispose()
     throw err
   }
-  applying = true
-  try {
-    ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
-    docTitle.value = draft.title || imported.title || '未命名文档'
-    fileName.value = draft.fileName || '未命名文档.html'
-  } finally {
-    applying = false
-  }
-  replacePool(nextPool)
-  closeSearchPanel()
-  closeResourcePanel()
-  refreshEditorMeta()
-  fileHandle = null
-  desktopPath = null
-  try {
-    draftAssetIds = new Set(await listDraftAssetIds())
-  } catch {
-    draftAssetIds = new Set()
-  }
-  markDirty()
+  await mountDocument(
+    imported.bodyHtml,
+    nextPool,
+    draft.title || imported.title || '未命名文档',
+    draft.fileName || '未命名文档.html',
+  )
+  dirty.value = dirtyAfter
 }
 
-/** 启动时静默加载上次未保存的草稿（优先当前草稿，其次最近更新的草稿） */
+/** 激活指定标签页：读取其草稿正文（没有草稿则显示空白文档）并恢复标题、原文件路径等状态 */
+async function activateTab(tabId: string, alreadyParked = false) {
+  const target = tabs.value.find((t) => t.id === tabId)
+  if (!target) return
+  if (!alreadyParked) await parkActiveTab()
+  activeTabId.value = tabId
+  let draft: DraftRecord | null = null
+  try {
+    draft = await loadDraft(tabId)
+  } catch {
+    draft = null
+  }
+  if (draft?.html) {
+    await loadDraftRecord(draft, target.dirty)
+  } else {
+    resetBlankDocument()
+    applying = true
+    try {
+      docTitle.value = target.title || '未命名文档'
+      fileName.value = target.fileName || '未命名文档.html'
+    } finally {
+      applying = false
+    }
+    dirty.value = target.dirty
+    try {
+      draftAssetIds = new Set(await listDraftAssetIds())
+    } catch {
+      draftAssetIds = new Set()
+    }
+  }
+  fileHandle = tabHandles.get(tabId) ?? null
+  desktopPath = target.desktopPath ?? null
+  syncActiveTabMeta()
+  persistTabsNow()
+}
+
+/** 切换标签页（暴露给顶栏标签栏） */
+async function switchTab(tabId: string) {
+  if (tabBusy.value || tabId === activeTabId.value) return
+  if (!tabs.value.some((t) => t.id === tabId)) return
+  tabBusy.value = true
+  try {
+    await activateTab(tabId)
+  } catch (err) {
+    console.warn('[LiteDoc] 切换标签页失败：', err)
+  } finally {
+    tabBusy.value = false
+  }
+}
+
+/** 关闭标签页：未保存的先冲刷草稿并保留在“草稿”中；已保存/空白则清掉其草稿记录 */
+async function closeTab(tabId: string) {
+  if (tabBusy.value) return
+  const idx = tabs.value.findIndex((t) => t.id === tabId)
+  if (idx < 0) return
+  const target = tabs.value[idx]
+  const isActive = tabId === activeTabId.value
+  const unsaved = isActive ? dirty.value : target.dirty
+  if (unsaved) {
+    const label = (isActive ? docTitle.value : target.title)?.trim() || '未命名文档'
+    const ok = window.confirm(`《${label}》有未保存的修改，关闭后仍可在“草稿”中找回，确定关闭？`)
+    if (!ok) return
+  }
+  tabBusy.value = true
+  try {
+    if (isActive) {
+      if (unsaved) {
+        await flushDraft()
+      } else {
+        cancelDraftTimer()
+        draftDirty = false
+        await persistChain
+      }
+    }
+    tabs.value.splice(idx, 1)
+    tabHandles.delete(tabId)
+    if (!unsaved) {
+      try {
+        await clearDraft(tabId)
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        draftAssetIds = new Set(await listDraftAssetIds())
+      } catch {
+        /* 忽略 */
+      }
+    }
+    if (!tabs.value.length) {
+      activeTabId.value = ''
+      createBlankTab(true)
+    } else if (isActive) {
+      const next = tabs.value[Math.min(idx, tabs.value.length - 1)]
+      activeTabId.value = ''
+      await activateTab(next.id, true)
+    } else {
+      persistTabsNow()
+    }
+  } catch (err) {
+    console.warn('[LiteDoc] 关闭标签页失败：', err)
+  } finally {
+    tabBusy.value = false
+    if (draftManagerOpen.value) void refreshDrafts()
+  }
+}
+
+/** 启动时静默恢复标签页工作区（优先新标签页状态，其次兼容旧版单草稿） */
 async function tryRestoreDraft() {
   try {
+    const stored = loadTabsState()
+    if (stored) {
+      tabs.value = stored.tabs
+      const target = stored.tabs.find((t) => t.id === stored.activeId) ?? stored.tabs[0]
+      activeTabId.value = target.id
+      tabHandles.clear()
+      let draft: DraftRecord | null = null
+      try {
+        draft = await loadDraft(target.id)
+      } catch {
+        draft = null
+      }
+      if (draft?.html) {
+        await loadDraftRecord(draft, target.dirty)
+      } else {
+        resetBlankDocument()
+        applying = true
+        try {
+          docTitle.value = target.title || '未命名文档'
+          fileName.value = target.fileName || '未命名文档.html'
+        } finally {
+          applying = false
+        }
+        dirty.value = target.dirty
+        try {
+          draftAssetIds = new Set(await listDraftAssetIds())
+        } catch {
+          draftAssetIds = new Set()
+        }
+      }
+      desktopPath = target.desktopPath ?? null
+      syncActiveTabMeta()
+      persistTabsNow()
+      return
+    }
+    // 兼容旧版本：读取上一活动草稿或最近更新的草稿，作为一个标签页恢复
     let draft: DraftRecord | null = null
     try {
       const savedId = localStorage.getItem(ACTIVE_DRAFT_KEY)
@@ -593,12 +777,28 @@ async function tryRestoreDraft() {
       const all = await listDrafts()
       draft = all.find((d) => d.html) ?? null
     }
-    if (!draft?.html) return
-    activeDraftId = draft.id
-    saveActiveDraftId()
-    await loadDraftRecord(draft)
+    if (draft?.html) {
+      tabs.value = [
+        {
+          id: draft.id,
+          title: draft.title || '未命名文档',
+          fileName: draft.fileName || '未命名文档.html',
+          dirty: true,
+          desktopPath: null,
+        },
+      ]
+      activeTabId.value = draft.id
+      await loadDraftRecord(draft, true)
+      syncActiveTabMeta()
+      persistTabsNow()
+      return
+    }
+    createBlankTab(false)
+    draftDirty = true
+    await flushDraft()
   } catch (err) {
     console.warn('[LiteDoc] 恢复草稿失败：', err)
+    if (!tabs.value.length) createBlankTab(false)
   }
 }
 
@@ -626,14 +826,33 @@ function resetBlankDocument() {
   cancelDraftTimer()
 }
 
-function newDocument() {
-  if (!confirmDiscard()) return
-  resetBlankDocument()
-  void discardPersistedDraft()
+/** 新建一个空白标签页；reset=false 用于首次启动保留欢迎示例内容 */
+function createBlankTab(reset = true) {
+  if (reset) resetBlankDocument()
+  const id = newDraftId()
+  tabs.value.push({
+    id,
+    title: docTitle.value.trim() || '未命名文档',
+    fileName: fileName.value || '未命名文档.html',
+    dirty: dirty.value,
+    desktopPath: desktopPath,
+  })
+  activeTabId.value = id
+  persistTabsNow()
+}
+
+async function newDocument() {
+  if (tabBusy.value) return
+  tabBusy.value = true
+  try {
+    await parkActiveTab()
+    createBlankTab(true)
+  } finally {
+    tabBusy.value = false
+  }
 }
 
 async function openFromFile(file: File, handle: FileSystemFileHandle | null, dPath: string | null = null) {
-  if (!confirmDiscard()) return
   const nextPool = new AssetPool()
   let imported
   try {
@@ -650,22 +869,22 @@ async function openFromFile(file: File, handle: FileSystemFileHandle | null, dPa
     nextPool.dispose()
     return
   }
-  applying = true
-  try {
-    ed.commands.setContent(imported.bodyHtml, { emitUpdate: false })
-    docTitle.value = imported.title || baseName(file.name) || '未命名文档'
-    fileName.value = file.name
-  } finally {
-    applying = false
-  }
-  replacePool(nextPool)
-  closeSearchPanel()
-  closeResourcePanel()
-  refreshEditorMeta()
+  await parkActiveTab()
+  const title = imported.title || baseName(file.name) || '未命名文档'
+  const mounted = await mountDocument(imported.bodyHtml, nextPool, title, file.name)
+  if (!mounted) return
+  const id = newDraftId()
   fileHandle = handle
   desktopPath = dPath
+  if (handle) tabHandles.set(id, handle)
   dirty.value = false
-  void discardPersistedDraft()
+  tabs.value.push({ id, title, fileName: file.name, dirty: false, desktopPath: dPath })
+  activeTabId.value = id
+  syncActiveTabMeta()
+  persistTabsNow()
+  // 立即把新标签页正文写入草稿库，便于下次启动恢复标签页
+  draftDirty = true
+  void flushDraft()
 }
 
 function isMarkdownFile(f: File): boolean {
@@ -683,7 +902,6 @@ function imageBaseName(src: string): string {
 
 /** 导入 Markdown：extraFiles 为同批拖入的配图（按文件名解析相对路径）；桌面版还可按 dPath 所在目录读取相对路径图片 */
 async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = [], dPath: string | null = null) {
-  if (!confirmDiscard()) return
   const nextPool = new AssetPool()
   let html: string
   const unresolved: string[] = []
@@ -730,22 +948,17 @@ async function importMarkdownFromFiles(mdFile: File, extraFiles: File[] = [], dP
     return
   }
   const title = baseName(mdFile.name) || '未命名文档'
-  applying = true
-  try {
-    ed.commands.setContent(html, { emitUpdate: false })
-    docTitle.value = title
-    fileName.value = ensureHtmlName(title)
-  } finally {
-    applying = false
-  }
-  replacePool(nextPool)
-  closeSearchPanel()
-  closeResourcePanel()
-  refreshEditorMeta()
+  const name = ensureHtmlName(title)
+  await parkActiveTab()
+  const mounted = await mountDocument(html, nextPool, title, name)
+  if (!mounted) return
+  const id = newDraftId()
   fileHandle = null
   desktopPath = dPath
-  await discardPersistedDraft()
+  tabs.value.push({ id, title, fileName: name, dirty: true, desktopPath: dPath })
+  activeTabId.value = id
   markDirty()
+  persistTabsNow()
   if (unresolved.length) {
     const list = unresolved.slice(0, 3).join('、') + (unresolved.length > 3 ? ` 等 ${unresolved.length} 张` : '')
     window.alert(`以下本地图片未找到，暂保留为外链路径：${list}。请将 .md 与配图一起拖入窗口，或确认图片与 .md 位于同一目录。`)
@@ -882,9 +1095,12 @@ async function saveDocument(forceDialog = false): Promise<boolean> {
     }
     if (!res) return false
     fileHandle = res.handle
+    if (res.handle && activeTabId.value) tabHandles.set(activeTabId.value, res.handle)
     fileName.value = res.filename
     dirty.value = false
-    void discardPersistedDraft()
+    // 标签页内容仍保留在草稿库中用于重启恢复；仅更新标签页状态为已保存（绿灯）
+    syncActiveTabMeta()
+    persistTabsNow()
     return true
   } catch (err) {
     console.error('[LiteDoc] 保存失败：', err)
@@ -1550,16 +1766,28 @@ async function openDraftById(id: string) {
   if (draftBusy.value) return
   const target = draftList.value.find((d) => d.id === id)
   if (!target) return
-  if (id === activeDraftId) {
+  if (tabs.value.some((t) => t.id === id)) {
     draftManagerOpen.value = false
+    await switchTab(id)
     return
   }
   draftBusy.value = true
   try {
-    await flushDraft()
-    activeDraftId = id
-    saveActiveDraftId()
-    await loadDraftRecord(target)
+    await parkActiveTab()
+    const tab: DocTabMeta = {
+      id,
+      title: target.title || '未命名文档',
+      fileName: target.fileName || '未命名文档.html',
+      dirty: true,
+      desktopPath: null,
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    fileHandle = null
+    desktopPath = null
+    await loadDraftRecord(target, true)
+    syncActiveTabMeta()
+    persistTabsNow()
     draftManagerOpen.value = false
   } catch (err) {
     console.warn('[LiteDoc] 打开草稿失败：', err)
@@ -1577,21 +1805,34 @@ async function deleteDraftById(id: string) {
   if (!window.confirm(`确定删除草稿《${label}》？此操作不可恢复。`)) return
   draftBusy.value = true
   try {
-    if (id === activeDraftId) {
+    const tabIdx = tabs.value.findIndex((t) => t.id === id)
+    const isActiveTab = id === activeTabId.value
+    if (isActiveTab) {
       cancelDraftTimer()
       draftDirty = false
       await persistChain
-      await clearDraft(id)
-      activeDraftId = AUTOSAVE_KEY
-      saveActiveDraftId()
-      resetBlankDocument()
-    } else {
-      await clearDraft(id)
     }
+    if (tabIdx >= 0) {
+      tabs.value.splice(tabIdx, 1)
+      tabHandles.delete(id)
+    }
+    await clearDraft(id)
     try {
       draftAssetIds = new Set(await listDraftAssetIds())
     } catch {
       /* 忽略 */
+    }
+    if (isActiveTab) {
+      if (tabs.value.length) {
+        const next = tabs.value[Math.min(tabIdx, tabs.value.length - 1)]
+        activeTabId.value = ''
+        await activateTab(next.id, true)
+      } else {
+        activeTabId.value = ''
+        createBlankTab(true)
+      }
+    } else if (tabIdx >= 0) {
+      persistTabsNow()
     }
     draftNotice.value = '已删除草稿'
     await refreshDrafts()
@@ -1655,6 +1896,10 @@ defineExpose({
   docTitle,
   fileName,
   dirty,
+  tabs,
+  activeTabId,
+  switchTab,
+  closeTab,
   newDocument,
   openDocument,
   saveDocument,
@@ -1837,7 +2082,7 @@ defineExpose({
             <div class="draft-info">
               <div class="draft-name">
                 {{ d.title?.trim() || '未命名文档' }}
-                <span v-if="d.id === activeDraftId" class="draft-badge">当前</span>
+                <span v-if="d.id === activeTabId" class="draft-badge">当前</span>
               </div>
               <div class="draft-meta">{{ formatDraftTime(d.updatedAt) }} · {{ d.fileName || '未命名文档.html' }}</div>
             </div>

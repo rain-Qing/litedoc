@@ -63,7 +63,6 @@ onBeforeUnmount(() => {
 
 <template>
   <header class="topbar">
-    <span class="brand">轻文档</span>
     <input
       class="doc-title"
       type="text"
@@ -71,7 +70,7 @@ onBeforeUnmount(() => {
       :value="editorRef?.docTitle ?? ''"
       @input="onTitleInput"
     />
-    <span class="file-state">{{ editorRef?.dirty ? '● 未保存' : editorRef?.fileName }}</span>
+    <span class="file-state">{{ editorRef?.fileName }}</span>
     <span class="spacer" />
     <button
       class="theme-toggle"
@@ -100,6 +99,27 @@ onBeforeUnmount(() => {
       <button title="服务管理" @click="desktop.openServicePanel()">服务</button>
     </template>
   </header>
+  <div v-if="editorRef && editorRef.tabs.length" class="tabbar" role="tablist" aria-label="文档标签页">
+    <div
+      v-for="t in editorRef.tabs"
+      :key="t.id"
+      class="doc-tab"
+      :class="{ active: t.id === editorRef.activeTabId }"
+      role="tab"
+      :aria-selected="t.id === editorRef.activeTabId"
+      :title="`${t.title || '未命名文档'} · ${t.fileName || '未命名文档.html'}`"
+      @click="editorRef?.switchTab(t.id)"
+    >
+      <span class="doc-tab-title">{{ t.title || '未命名文档' }}</span>
+      <span
+        class="doc-tab-dot"
+        :class="t.dirty ? 'is-dirty' : 'is-saved'"
+        :title="t.dirty ? '有改动未保存' : '已保存'"
+      ></span>
+      <button class="doc-tab-close" type="button" title="关闭标签页" @click.stop="editorRef?.closeTab(t.id)">×</button>
+    </div>
+    <button class="tab-add" type="button" title="新建标签页" @click="editorRef?.newDocument()">＋</button>
+  </div>
   <main class="page">
     <RichEditor ref="editorRef" />
   </main>
