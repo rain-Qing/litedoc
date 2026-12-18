@@ -354,7 +354,31 @@ body {
 .toolbar button.on { background: var(--accent-soft); border-color: var(--accent-soft-border); color: var(--accent-ink); }
 .toolbar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
 
+.editor-body { position: relative; }
 .editor-content { padding: 28px 36px 40px; }
+.editor-body.with-line-numbers .editor-content { padding-left: 72px; }
+.line-gutter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 52px;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 0 0 0 9px;
+}
+.line-number {
+  position: absolute;
+  right: 10px;
+  font-size: 12px;
+  line-height: 1.2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--muted, #9aa0a6);
+  font-variant-numeric: tabular-nums;
+}
 
 .editor-content .ProseMirror {
   outline: none;
@@ -510,9 +534,93 @@ body {
 }
 
 /* ---------------- 荧光笔色板 ---------------- */
-.hl-palette { display: inline-flex; gap: 3px; align-items: center; padding: 0 2px; }
-.toolbar button.swatch { width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.18); }
-.toolbar button.swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tb-split { position: relative; display: inline-flex; align-items: center; }
+
+.tb-color-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  vertical-align: 1px;
+}
+
+.toolbar button.tb-caret {
+  padding: 4px 3px 4px 2px;
+  margin-left: -3px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.toolbar button.tb-caret:hover { color: var(--text); }
+.tb-split.open .tb-caret { background: var(--hover); }
+
+.tb-color-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  padding: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.tb-color-grid { display: grid; grid-template-columns: repeat(4, 24px); gap: 6px; }
+
+.toolbar button.tb-color-chip {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.toolbar button.tb-color-chip:hover { transform: scale(1.08); }
+.toolbar button.tb-color-chip.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.tb-color-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.tb-color-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tb-color-custom input[type="color"] {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.toolbar button.tb-color-clear {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 3px 5px;
+}
+
+.toolbar button.tb-color-clear:hover { color: var(--text); background: var(--hover); }
 
 /* ---------------- 块级涂鸦（内联 SVG） ---------------- */
 .editor-content .ProseMirror .ld-sketch-wrap { display: block; margin: 0.6em 0; }
@@ -904,7 +1012,8 @@ body {
   border: 1px solid var(--line);
 }
 :root[data-theme="dark"] .editor-content .ProseMirror blockquote { color: var(--blockquote); }
-:root[data-theme="dark"] .toolbar button.swatch { border-color: rgba(255, 255, 255, 0.28); }
+:root[data-theme="dark"] .toolbar button.tb-color-chip,
+:root[data-theme="dark"] .tb-color-dot { border-color: rgba(255, 255, 255, 0.28); }
 :root[data-theme="dark"] .syntax-help-btn,
 :root[data-theme="dark"] .syntax-help-tip { box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
 :root[data-theme="dark"] .editor-content .ProseMirror .ld-search-hit { background: rgba(250, 204, 21, 0.3); }

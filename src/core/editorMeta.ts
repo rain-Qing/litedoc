@@ -9,7 +9,7 @@ export interface OutlineEntry {
 export interface DocStats {
   chars: number
   selectedChars: number
-  paragraphs: number
+  lines: number
 }
 
 /** 提取文档中的 H1–H3 标题，返回文档位置用于大纲跳转 */
@@ -27,7 +27,7 @@ export function extractOutline(doc: PMNode): OutlineEntry[] {
   return entries
 }
 
-/** 统计字数、选中字数与段落数（非空文本块，包含标题/段落/代码块等） */
+/** 统计字数、选中字数与行数（每个文本块计 1 行，代码块按换行拆分；硬换行另计；表格按行计） */
 export function computeDocStats(
   doc: PMNode,
   options: { chars?: number; from?: number; to?: number; empty?: boolean } = {},
@@ -37,13 +37,25 @@ export function computeDocStats(
   if (options.empty === false && typeof options.from === 'number' && typeof options.to === 'number') {
     selectedChars = doc.textBetween(options.from, options.to, '', ' ').length
   }
-  let paragraphs = 0
+  let lines = 0
   doc.descendants((node) => {
+    if (node.type.name === 'table') {
+      lines += node.childCount
+      return false
+    }
     if (node.isTextblock) {
-      if (node.textContent.trim()) paragraphs++
+      if (node.type.name === 'codeBlock') {
+        lines += Math.max(1, node.textContent.split('\n').length)
+      } else {
+        let breaks = 0
+        node.forEach((child) => {
+          if (child.type.name === 'hardBreak') breaks++
+        })
+        lines += 1 + breaks
+      }
       return false
     }
     return true
   })
-  return { chars, selectedChars, paragraphs }
+  return { chars, selectedChars, lines }
 }

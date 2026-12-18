@@ -7,17 +7,18 @@
  * - build/icon.ico：Windows 主程序/安装包多尺寸图标
  * - build/tray.ico：Windows 托盘多尺寸图标
  * - public/favicon.ico：浏览器 favicon
+ *
+ * 注意：每个尺寸都用 Chromium 在目标尺寸下直接矢量栅格化（页面内 canvas 绘制 SVG），
+ * 不要从 256px 位图缩放，否则小尺寸帧的圆角会出现发黑毛边，任务栏显示像“多出一块”。
  */
-const { app, BrowserWindow, nativeImage } = require('electron')
+const { app, BrowserWindow } = require('electron')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 
 const root = path.resolve(__dirname, '..')
 const buildDir = path.join(root, 'build')
 const publicDir = path.join(root, 'public')
 const iconSvg = fs.readFileSync(path.join(buildDir, 'icon.svg'), 'utf8')
-const htmlFile = path.join(os.tmpdir(), 'litedoc-icon-render.html')
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -46,75 +47,35 @@ function encodeIco(entries) {
   return Buffer.concat([header, dir, ...entries.map((entry) => entry.png)])
 }
 
-async function renderPng(size) {
-  const win = new BrowserWindow({
-    width: size,
-    height: size,
-    show: false,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    webPreferences: {
-      offscreen: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  })
-
-  let painted = null
-  win.webContents.on('paint', (_event, _dirty, image) => {
-    if (!painted || painted.isEmpty()) painted = image
-  })
-
-  const html = `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
-  html, body {
-    margin: 0;
-    padding: 0;
-    width: ${size}px;
-    height: ${size}px;
-    overflow: hidden;
-    background: transparent;
-  }
-  svg { display: block; width: ${size}px; height: ${size}px; }
-</style>
-</head>
-<body>${iconSvg}</body>
-</html>`
-
-  try {
-    fs.writeFileSync(htmlFile, html, 'utf8')
-    await win.loadFile(htmlFile)
-    await sleep(250)
-
-    let image = null
-    try {
-      image = await win.webContents.capturePage()
-    } catch {
-      image = null
+/** 用页面内 canvas 把 SVG 矢量按目标像素尺寸直接栅格化，返回 { size: pngBuffer } */
+async function rasterize(win, sizes) {
+  const result = await win.webContents.executeJavaScript(`(async () => {
+    const sizes = ${JSON.stringify(sizes)};
+    const svg = ${JSON.stringify(iconSvg)};
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    await img.decode();
+    const out = {};
+    for (const s of sizes) {
+      const c = document.createElement('canvas');
+      c.width = s;
+      c.height = s;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, s, s);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, s, s);
+      out[s] = c.toDataURL('image/png').split(',')[1];
     }
-    if ((!image || image.isEmpty()) && painted) image = painted
-    if (!image || image.isEmpty()) throw new Error(`render ${size}px failed`)
-
-    const actual = image.getSize()
-    if (actual.width !== size || actual.height !== size) {
-      image = image.resize({ width: size, height: size, quality: 'best' })
-    }
-    return image.toPNG()
-  } finally {
-    if (!win.isDestroyed()) win.destroy()
-  }
+    return out;
+  })()`)
+  const map = new Map()
+  for (const s of sizes) map.set(s, Buffer.from(result[s], 'base64'))
+  return map
 }
 
-function pngAt(source, size) {
-  return source.resize({ width: size, height: size, quality: 'best' }).toPNG()
-}
-
-function renderIco(source, sizes) {
-  return encodeIco(sizes.map((size) => ({ size, png: pngAt(source, size) })))
+function icoFrom(map, sizes) {
+  return encodeIco(sizes.map((size) => ({ size, png: map.get(size) })))
 }
 
 app.commandLine.appendSwitch('force-device-scale-factor', '1')
@@ -124,19 +85,32 @@ app.whenReady().then(async () => {
   try {
     fs.mkdirSync(publicDir, { recursive: true })
 
-    const icon256 = await renderPng(256)
-    fs.writeFileSync(path.join(buildDir, 'icon.png'), icon256)
+    const win = new BrowserWindow({
+      width: 256,
+      height: 256,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      webPreferences: {
+        offscreen: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    })
+    const html = `<!doctype html><html><head><meta charset="utf-8" /></head><body style="margin:0;background:transparent"></body></html>`
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+    await sleep(200)
 
-    const source = nativeImage.createFromBuffer(icon256)
-    const appIco = renderIco(source, [16, 24, 32, 48, 64, 128, 256])
-    fs.writeFileSync(path.join(buildDir, 'icon.ico'), appIco)
+    const allSizes = [16, 20, 24, 32, 48, 64, 128, 256]
+    const frames = await rasterize(win, allSizes)
 
-    const trayIco = renderIco(source, [16, 20, 24, 32])
-    fs.writeFileSync(path.join(buildDir, 'tray.ico'), trayIco)
+    fs.writeFileSync(path.join(buildDir, 'icon.png'), frames.get(256))
+    fs.writeFileSync(path.join(buildDir, 'icon.ico'), icoFrom(frames, [16, 24, 32, 48, 64, 128, 256]))
+    fs.writeFileSync(path.join(buildDir, 'tray.ico'), icoFrom(frames, [16, 20, 24, 32]))
+    fs.writeFileSync(path.join(publicDir, 'favicon.ico'), icoFrom(frames, [16, 32, 48]))
 
-    const faviconIco = renderIco(source, [16, 32, 48])
-    fs.writeFileSync(path.join(publicDir, 'favicon.ico'), faviconIco)
-
+    if (!win.isDestroyed()) win.destroy()
     console.log('icons written: build/icon.png, build/icon.ico, build/tray.ico, public/favicon.ico')
     app.exit(0)
   } catch (error) {

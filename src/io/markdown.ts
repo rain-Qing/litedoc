@@ -263,6 +263,22 @@ function renderInlineNode(node: Node, pool: AssetPool): string {
         }
         return wrapMarker('!!', inner)
       }
+      if (classes.includes('ld-fg')) {
+        const color = el.getAttribute('data-color') || (el as HTMLElement).style?.color || ''
+        if (color) {
+          const safe = escapeAttr(color)
+          return `<span class="ld-fg" data-color="${safe}" style="color: ${safe}">${inner}</span>`
+        }
+        return inner
+      }
+      if (classes.includes('ld-bg')) {
+        const color = el.getAttribute('data-color') || (el as HTMLElement).style?.backgroundColor || ''
+        if (color) {
+          const safe = escapeAttr(color)
+          return `<span class="ld-bg" data-color="${safe}" style="background-color: ${safe}">${inner}</span>`
+        }
+        return inner
+      }
       return inner
     }
     case 'AUDIO':

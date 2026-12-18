@@ -119,3 +119,43 @@ export const SyntaxUnderline = Underline.extend({
     return [markPasteRule({ find: UNDERLINE_PASTE_RE, type: this.type })]
   },
 })
+
+/** 通用颜色标记：<span class="ld-fg" style="color: …"> / <span class="ld-bg" style="background-color: …"> */
+function createColorMark(name: string, className: string, cssProp: 'color' | 'background-color') {
+  return Mark.create({
+    name,
+
+    addAttributes() {
+      return {
+        color: {
+          default: null,
+          parseHTML: (el) => {
+            const attr = el.getAttribute('data-color')
+            if (attr) return attr
+            const styleValue = (el as HTMLElement).style?.getPropertyValue(cssProp)
+            return styleValue || null
+          },
+          renderHTML: (attrs) => {
+            const color = typeof attrs.color === 'string' ? attrs.color.trim() : ''
+            if (!color) return {}
+            return { 'data-color': color, style: `${cssProp}: ${color}` }
+          },
+        },
+      }
+    },
+
+    parseHTML() {
+      return [{ tag: `span.${className}` }]
+    },
+
+    renderHTML({ HTMLAttributes }) {
+      return ['span', mergeAttributes(HTMLAttributes, { class: className }), 0]
+    },
+  })
+}
+
+/** 字体颜色：<span class="ld-fg" style="color: #…"> */
+export const TextColor = createColorMark('textColor', 'ld-fg', 'color')
+
+/** 背景色：<span class="ld-bg" style="background-color: #…"> */
+export const BgColor = createColorMark('bgColor', 'ld-bg', 'background-color')

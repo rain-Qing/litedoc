@@ -90,6 +90,10 @@ function distRoot(): string {
 function assetPath(name: string): string {
   return path.join(appRoot(), 'build', name)
 }
+/** 窗口图标：Windows 用多尺寸 ICO（系统按 DPI 选最合适帧），其他平台用 PNG */
+function windowIcon(): string {
+  return assetPath(process.platform === 'win32' ? 'icon.ico' : 'icon.png')
+}
 function preloadPath(name: string): string {
   return path.join(__dirname, name)
 }
@@ -317,7 +321,7 @@ function createMainWindow(): void {
     minWidth: 960,
     minHeight: 600,
     title: APP_NAME,
-    icon: assetPath('icon.png'),
+    icon: windowIcon(),
     show: false,
     backgroundColor: '#f5f6f8',
     webPreferences: {
@@ -389,7 +393,7 @@ function openPanel(): void {
     minWidth: 460,
     minHeight: 560,
     title: '轻文档 · 服务管理',
-    icon: assetPath('icon.png'),
+    icon: windowIcon(),
     backgroundColor: '#f4f6fa',
     autoHideMenuBar: true,
     webPreferences: {
@@ -419,7 +423,7 @@ function openSyntaxHelp(html: string): void {
     minWidth: 480,
     minHeight: 420,
     title: '轻文档 · 语法说明',
-    icon: assetPath('icon.png'),
+    icon: windowIcon(),
     backgroundColor: '#f5f6f8',
     autoHideMenuBar: true,
     show: false,
@@ -455,7 +459,7 @@ function openLink(rawUrl: string): void {
     width: 1100,
     height: 820,
     title: u.hostname,
-    icon: assetPath('icon.png'),
+    icon: windowIcon(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: preloadPath('browser-preload.cjs'),

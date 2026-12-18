@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
@@ -12,7 +12,7 @@ import { AssetPool, base64ToBytes } from '../core/assetPool'
 import { DocImage } from '../core/extensions/image'
 import { Audio } from '../core/extensions/audio'
 import { Video } from '../core/extensions/video'
-import { Blink, SyntaxUnderline, TextMask, Wave } from '../core/extensions/syntax'
+import { BgColor, Blink, SyntaxUnderline, TextColor, TextMask, Wave } from '../core/extensions/syntax'
 import { Sketch, SKETCH_VIEWBOX } from '../core/extensions/sketch'
 import { SearchHighlight, setSearchHighlights } from '../core/extensions/search'
 import { findMatches } from '../core/search'
@@ -140,7 +140,102 @@ let searchScrollRaf: number | null = null
 const outlineOpen = ref(false)
 const outlineEntries = ref<OutlineEntry[]>([])
 const activeOutlinePos = ref(-1)
-const docStats = ref<DocStats>({ chars: 0, selectedChars: 0, paragraphs: 0 })
+const docStats = ref<DocStats>({ chars: 0, selectedChars: 0, lines: 0 })
+
+/* ---------------- 行号 ---------------- */
+const LINE_NUMBERS_KEY = 'litedoc:line-numbers'
+function readLineNumbersPref(): boolean {
+  try {
+    return localStorage.getItem(LINE_NUMBERS_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+/** 行号显示开关（默认打开，记入 localStorage） */
+const lineNumbersOn = ref(readLineNumbersPref())
+const editorBodyRef = ref<HTMLElement | null>(null)
+const gutterLines = ref<{ n: number; top: number }[]>([])
+let lineRaf: number | null = null
+let lineResizeObserver: ResizeObserver | null = null
+
+function toggleLineNumbers() {
+  lineNumbersOn.value = !lineNumbersOn.value
+  try {
+    localStorage.setItem(LINE_NUMBERS_KEY, lineNumbersOn.value ? '1' : '0')
+  } catch {
+    /* 忽略 */
+  }
+  scheduleLineNumbers()
+}
+
+function scheduleLineNumbers() {
+  if (lineRaf !== null) return
+  lineRaf = requestAnimationFrame(() => {
+    lineRaf = null
+    refreshLineNumbers()
+  })
+}
+
+/** 按渲染坐标计算每一行（段落/标题/列表项/代码块每行/硬换行/表格每行）的纵向位置，供左侧行号槽对齐 */
+function refreshLineNumbers() {
+  const ed = editor.value
+  const wrap = editorBodyRef.value
+  if (!ed || !wrap) {
+    gutterLines.value = []
+    return
+  }
+  const baseTop = wrap.getBoundingClientRect().top
+  const tops: { top: number; mid: number }[] = []
+  const pushCoords = (c: { top: number; bottom: number } | null) => {
+    if (!c || !Number.isFinite(c.top)) return
+    const top = Math.round(c.top - baseTop)
+    if (top < 0) return
+    if (tops.some((t) => Math.abs(t.top - top) < 6)) return
+    const mid = (c.top + c.bottom) / 2 - baseTop
+    tops.push({ top, mid })
+  }
+  try {
+    ed.state.doc.descendants((node, pos) => {
+      if (!node.isTextblock) return true
+      const start = pos + 1
+      const end = pos + node.nodeSize - 1
+      const coordsAt = (p: number) => {
+        try {
+          return ed.view.coordsAtPos(Math.max(start, Math.min(p, end)))
+        } catch {
+          return null
+        }
+      }
+      const first = coordsAt(start)
+      if (first) pushCoords(first)
+      if (node.type.name === 'codeBlock') {
+        const parts = node.textContent.split('\n')
+        let offset = 0
+        for (let i = 0; i < parts.length - 1; i++) {
+          offset += parts[i].length + 1
+          const c = coordsAt(start + offset)
+          if (c) pushCoords(c)
+        }
+      } else {
+        let offset = 0
+        node.forEach((child) => {
+          if (child.type.name === 'hardBreak') {
+            const c = coordsAt(start + offset + 1)
+            if (c) pushCoords(c)
+          }
+          offset += child.nodeSize
+        })
+      }
+      return false
+    })
+  } catch {
+    /* 忽略：测量失败时保留空行号 */
+  }
+  tops.sort((a, b) => a.top - b.top)
+  // 行号字号 12px（行高约 14px），按每行垂直中心居中
+  gutterLines.value = tops.map((t, i) => ({ n: i + 1, top: Math.max(0, Math.round(t.mid - 7)) }))
+}
+const lineCount = computed(() => gutterLines.value.length)
 
 /* ---------------- 资源面板状态 ---------------- */
 interface ResourceItem {
@@ -379,6 +474,8 @@ const editor = useEditor({
     SyntaxUnderline,
     Wave,
     Blink,
+    TextColor,
+    BgColor,
     TextMask,
     SearchHighlight,
     Placeholder.configure({ placeholder: '开始写作…' }),
@@ -1148,6 +1245,7 @@ function refreshDocStats() {
 function refreshEditorMeta() {
   refreshOutline()
   refreshDocStats()
+  refreshLineNumbers()
 }
 
 function toggleOutline() {
@@ -1552,26 +1650,167 @@ function onDragOverCapture(e: DragEvent) {
 
 /* ---------------- 荧光笔 / 文本打码 / 块级涂鸦 ---------------- */
 
-const HIGHLIGHT_COLORS = [
-  { value: '#ffe58a', name: '黄色' },
-  { value: '#b8f2c9', name: '绿色' },
-  { value: '#bfe3ff', name: '蓝色' },
-  { value: '#ffd0e6', name: '粉色' },
-] as const
+type ToolbarColorItem = 'highlight' | 'fg' | 'bg' | 'blink'
 
-function toggleHighlightColor(color: string) {
-  editor.value?.chain().focus().toggleHighlight({ color }).run()
+interface ColorChoice {
+  value: string
+  name: string
 }
 
-const BLINK_COLORS = [
-  { value: '#e5484d', name: '红色' },
-  { value: '#d97706', name: '橙色' },
-  { value: '#16a34a', name: '绿色' },
-  { value: '#2563eb', name: '蓝色' },
-] as const
+const COLOR_PRESETS: Record<ToolbarColorItem, ColorChoice[]> = {
+  highlight: [
+    { value: '#ffe58a', name: '黄色' },
+    { value: '#b8f2c9', name: '绿色' },
+    { value: '#bfe3ff', name: '蓝色' },
+    { value: '#ffd0e6', name: '粉色' },
+    { value: '#e3d3ff', name: '紫色' },
+    { value: '#ffd8a8', name: '橙色' },
+    { value: '#b9f3f0', name: '青色' },
+    { value: '#e5e7eb', name: '灰色' },
+  ],
+  fg: [
+    { value: '#1f2328', name: '黑色' },
+    { value: '#6b7280', name: '灰色' },
+    { value: '#d93025', name: '红色' },
+    { value: '#d97706', name: '橙色' },
+    { value: '#16a34a', name: '绿色' },
+    { value: '#2563eb', name: '蓝色' },
+    { value: '#7c3aed', name: '紫色' },
+    { value: '#db2777', name: '玫红' },
+  ],
+  bg: [
+    { value: '#fff3bf', name: '黄色' },
+    { value: '#d3f9d8', name: '绿色' },
+    { value: '#d0ebff', name: '蓝色' },
+    { value: '#ffdeeb', name: '粉色' },
+    { value: '#e5dbff', name: '紫色' },
+    { value: '#ffe8cc', name: '橙色' },
+    { value: '#c5f6fa', name: '青色' },
+    { value: '#e9ecef', name: '灰色' },
+  ],
+  blink: [
+    { value: '#e5484d', name: '红色' },
+    { value: '#d97706', name: '橙色' },
+    { value: '#16a34a', name: '绿色' },
+    { value: '#2563eb', name: '蓝色' },
+    { value: '#7c3aed', name: '紫色' },
+    { value: '#db2777', name: '玫红' },
+    { value: '#0891b2', name: '青色' },
+    { value: '#1f2328', name: '黑色' },
+  ],
+}
 
-function toggleBlinkColor(color: string) {
-  editor.value?.chain().focus().toggleMark('blink', { color }).run()
+const COLOR_DEFAULT: Record<ToolbarColorItem, string> = {
+  highlight: '#ffe58a',
+  fg: '#1f2328',
+  bg: '#fff3bf',
+  blink: '#e5484d',
+}
+
+const COLOR_STORAGE_KEY: Record<ToolbarColorItem, string> = {
+  highlight: 'litedoc:highlight-color',
+  fg: 'litedoc:fg-color',
+  bg: 'litedoc:bg-color',
+  blink: 'litedoc:blink-color',
+}
+
+const COLOR_META: Record<ToolbarColorItem, { label: string; title: string; clear: string }> = {
+  highlight: { label: '高亮', title: '高亮（也可输入 ==文字==）', clear: '清除高亮' },
+  fg: { label: '字体颜色', title: '字体颜色', clear: '恢复默认色' },
+  bg: { label: '背景色', title: '文字背景色', clear: '清除背景色' },
+  blink: { label: '闪烁', title: '闪烁（也可输入 !!文字!!）', clear: '取消闪烁' },
+}
+
+/** 工具栏顺序：高亮、字体颜色、背景色、波浪线、闪烁 */
+const COLOR_TOOLBAR: ReadonlyArray<ToolbarColorItem | 'wave'> = ['highlight', 'fg', 'bg', 'wave', 'blink']
+
+function readColorPref(key: string, fallback: string): string {
+  try {
+    return localStorage.getItem(key) || fallback
+  } catch {
+    return fallback
+  }
+}
+
+function saveColorPref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* 忽略 */
+  }
+}
+
+/** 最近一次选择的高亮/字体/背景/闪烁颜色（记住偏好，工具栏常驻只保留主按钮，颜色面板点开才显示） */
+const lastColor = reactive<Record<ToolbarColorItem, string>>({
+  highlight: readColorPref(COLOR_STORAGE_KEY.highlight, COLOR_DEFAULT.highlight),
+  fg: readColorPref(COLOR_STORAGE_KEY.fg, COLOR_DEFAULT.fg),
+  bg: readColorPref(COLOR_STORAGE_KEY.bg, COLOR_DEFAULT.bg),
+  blink: readColorPref(COLOR_STORAGE_KEY.blink, COLOR_DEFAULT.blink),
+})
+const openColorPop = ref<'' | ToolbarColorItem>('')
+
+function toggleColorPop(kind: ToolbarColorItem) {
+  openColorPop.value = openColorPop.value === kind ? '' : kind
+}
+
+function onColorPopMouseDown(e: MouseEvent) {
+  if (!openColorPop.value) return
+  const target = e.target as HTMLElement | null
+  if (!target?.closest?.('.tb-split')) openColorPop.value = ''
+}
+
+function onColorPopKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && openColorPop.value) openColorPop.value = ''
+}
+
+function isColorActive(kind: ToolbarColorItem): boolean {
+  const ed = editor.value
+  if (!ed) return false
+  if (kind === 'highlight') return ed.isActive('highlight')
+  if (kind === 'blink') return ed.isActive('blink')
+  if (kind === 'fg') return ed.isActive('textColor')
+  return ed.isActive('bgColor')
+}
+
+/** 主按钮：用最近一次选中的颜色切换对应标记（无选区时作用于后续输入） */
+function toggleColorMain(kind: ToolbarColorItem) {
+  const ed = editor.value
+  if (!ed) return
+  const color = lastColor[kind]
+  const chain = ed.chain().focus()
+  if (kind === 'highlight') chain.toggleHighlight({ color }).run()
+  else if (kind === 'blink') chain.toggleMark('blink', { color }).run()
+  else if (kind === 'fg') chain.toggleMark('textColor', { color }).run()
+  else chain.toggleMark('bgColor', { color }).run()
+}
+
+/** 从面板选色：记住偏好；有选区时立即应用到选中文字 */
+function applyColor(kind: ToolbarColorItem, color: string) {
+  lastColor[kind] = color
+  saveColorPref(COLOR_STORAGE_KEY[kind], color)
+  openColorPop.value = ''
+  const ed = editor.value
+  if (!ed) return
+  if (ed.state.selection.empty) {
+    ed.chain().focus().run()
+    return
+  }
+  const chain = ed.chain().focus()
+  if (kind === 'highlight') chain.setHighlight({ color }).run()
+  else if (kind === 'blink') chain.setMark('blink', { color }).run()
+  else if (kind === 'fg') chain.setMark('textColor', { color }).run()
+  else chain.setMark('bgColor', { color }).run()
+}
+
+function clearColor(kind: ToolbarColorItem) {
+  const ed = editor.value
+  if (!ed) return
+  openColorPop.value = ''
+  const chain = ed.chain().focus()
+  if (kind === 'highlight') chain.unsetHighlight().run()
+  else if (kind === 'blink') chain.unsetMark('blink').run()
+  else if (kind === 'fg') chain.unsetMark('textColor').run()
+  else chain.unsetMark('bgColor').run()
 }
 
 /* ---- 块级涂鸦 ---- */
@@ -1712,6 +1951,15 @@ watch(
   { flush: 'sync' },
 )
 
+// 窗口 / 浏览器标签标题：「当前标签页标题 - LiteDoc」
+watch(
+  () => docTitle.value.trim() || '未命名文档',
+  (title) => {
+    document.title = `${title} - LiteDoc`
+  },
+  { immediate: true },
+)
+
 /* ---------------- 顶部菜单命令 ---------------- */
 
 /** 在标签页标题处改名：同步文档标题与建议文件名，并标记为未保存 */
@@ -1756,6 +2004,32 @@ function menuFind() {
 
 function menuReplace() {
   openFindPanel(true)
+}
+
+/* ---- 顶部“插入”菜单命令 ---- */
+
+function menuInsertImage() {
+  imageInput.value?.click()
+}
+
+function menuInsertAudio() {
+  audioInput.value?.click()
+}
+
+function menuInsertVideo() {
+  videoInput.value?.click()
+}
+
+function menuInsertTable() {
+  editor.value?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+}
+
+function menuInsertRule() {
+  editor.value?.chain().focus().setHorizontalRule().run()
+}
+
+function menuOpenSketch() {
+  openSketchDialog()
 }
 
 function onPageHide() {
@@ -1905,6 +2179,13 @@ onMounted(async () => {
     window.addEventListener('beforeunload', onBeforeUnload)
   }
   document.addEventListener('visibilitychange', onVisibilityChange)
+  document.addEventListener('mousedown', onColorPopMouseDown)
+  document.addEventListener('keydown', onColorPopKeydown)
+  if (typeof ResizeObserver !== 'undefined' && editorBodyRef.value) {
+    lineResizeObserver = new ResizeObserver(() => scheduleLineNumbers())
+    lineResizeObserver.observe(editorBodyRef.value)
+  }
+  refreshLineNumbers()
   const el = shellRef.value
   if (el) {
     el.addEventListener('paste', onPasteCapture, true)
@@ -1925,6 +2206,14 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', onPageHide)
   window.removeEventListener('beforeunload', onBeforeUnload)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  document.removeEventListener('mousedown', onColorPopMouseDown)
+  document.removeEventListener('keydown', onColorPopKeydown)
+  lineResizeObserver?.disconnect()
+  lineResizeObserver = null
+  if (lineRaf !== null) {
+    cancelAnimationFrame(lineRaf)
+    lineRaf = null
+  }
   offDesktopFlush?.()
   offDesktopFlush = null
   const el = shellRef.value
@@ -1958,6 +2247,8 @@ defineExpose({
   openDraftManager,
   outlineOpen,
   toggleOutline,
+  lineNumbersOn,
+  toggleLineNumbers,
   renameActiveTab,
   menuUndo,
   menuRedo,
@@ -1965,6 +2256,12 @@ defineExpose({
   menuClipboard,
   menuFind,
   menuReplace,
+  menuInsertImage,
+  menuInsertAudio,
+  menuInsertVideo,
+  menuInsertTable,
+  menuInsertRule,
+  menuOpenSketch,
 })
 </script>
 
@@ -1986,47 +2283,65 @@ defineExpose({
       <button :class="{ on: editor.isActive('underline') }" title="下划线（也可输入 ++文字++）" @click="editor.chain().focus().toggleUnderline().run()"><u>U</u></button>
       <button :class="{ on: editor.isActive('strike') }" title="删除线（也可输入 ~~文字~~）" @click="editor.chain().focus().toggleStrike().run()"><s>S</s></button>
       <button :class="{ on: editor.isActive('code') }" title="行内代码" @click="editor.chain().focus().toggleCode().run()">&lt;/&gt;</button>
-      <button :class="{ on: editor.isActive('highlight') && !editor.getAttributes('highlight').color }" title="高亮（也可输入 ==文字==）" @click="editor.chain().focus().toggleHighlight().run()">高亮</button>
-      <span class="hl-palette">
-        <button
-          v-for="c in HIGHLIGHT_COLORS"
-          :key="c.value"
-          class="swatch"
-          :class="{ on: editor.isActive('highlight', { color: c.value }) }"
-          :style="{ backgroundColor: c.value }"
-          :title="`荧光笔：${c.name}`"
-          @click="toggleHighlightColor(c.value)"
-        />
-      </span>
-      <button :class="{ on: editor.isActive('wave') }" title="波浪线（也可输入 %%文字%%）" @click="editor.chain().focus().toggleMark('wave').run()">波浪线</button>
-      <button :class="{ on: editor.isActive('blink') }" title="闪烁（也可输入 !!文字!!，默认红色）" @click="editor.chain().focus().toggleMark('blink').run()">闪烁</button>
-      <span class="hl-palette">
-        <button
-          v-for="c in BLINK_COLORS"
-          :key="c.value"
-          class="swatch"
-          :class="{ on: editor.isActive('blink', { color: c.value }) }"
-          :style="{ backgroundColor: c.value }"
-          :title="`闪烁颜色：${c.name}`"
-          @click="toggleBlinkColor(c.value)"
-        />
-      </span>
+      <template v-for="kind in COLOR_TOOLBAR" :key="kind">
+        <button v-if="kind === 'wave'" :class="{ on: editor.isActive('wave') }" title="波浪线（也可输入 %%文字%%）" @click="editor.chain().focus().toggleMark('wave').run()">波浪线</button>
+        <span v-else class="tb-split" :class="{ open: openColorPop === kind }">
+          <button
+            :class="{ on: isColorActive(kind) }"
+            :title="COLOR_META[kind].title"
+            @mousedown.prevent
+            @click="toggleColorMain(kind)"
+          >{{ COLOR_META[kind].label }}<span class="tb-color-dot" :style="{ backgroundColor: lastColor[kind] }"></span></button>
+          <button
+            class="tb-caret"
+            type="button"
+            :title="`${COLOR_META[kind].label}：更多颜色 / 自定义`"
+            aria-label="选择颜色"
+            :aria-expanded="openColorPop === kind"
+            @mousedown.prevent
+            @click="toggleColorPop(kind)"
+          >▾</button>
+          <div v-if="openColorPop === kind" class="tb-color-pop" role="menu">
+            <div class="tb-color-grid">
+              <button
+                v-for="c in COLOR_PRESETS[kind]"
+                :key="c.value"
+                class="tb-color-chip"
+                type="button"
+                role="menuitem"
+                :class="{ on: lastColor[kind].toLowerCase() === c.value.toLowerCase() }"
+                :style="{ backgroundColor: c.value }"
+                :title="c.name"
+                :aria-label="c.name"
+                @mousedown.prevent
+                @click="applyColor(kind, c.value)"
+              />
+            </div>
+            <div class="tb-color-foot">
+              <label class="tb-color-custom" title="自定义颜色">
+                <input
+                  type="color"
+                  :value="lastColor[kind]"
+                  aria-label="自定义颜色"
+                  @change="applyColor(kind, ($event.target as HTMLInputElement).value)"
+                />
+                自定义…
+              </label>
+              <button class="tb-color-clear" type="button" @mousedown.prevent @click="clearColor(kind)">{{ COLOR_META[kind].clear }}</button>
+            </div>
+          </div>
+        </span>
+      </template>
       <button :class="{ on: editor.isActive('link') }" title="链接" @click="setLink">链接</button>
+      <button :class="{ on: editor.isActive('textMask') }" title="给选中文字打码（隐藏显示，点击可查看）" @click="editor.chain().focus().toggleMark('textMask').run()">打码</button>
       <span class="sep" />
       <button :class="{ on: editor.isActive('bulletList') }" title="无序列表" @click="editor.chain().focus().toggleBulletList().run()">• 列表</button>
       <button :class="{ on: editor.isActive('orderedList') }" title="有序列表" @click="editor.chain().focus().toggleOrderedList().run()">1. 列表</button>
       <button :class="{ on: editor.isActive('taskList') }" title="任务列表" @click="editor.chain().focus().toggleTaskList().run()">☑ 任务</button>
       <button :class="{ on: editor.isActive('blockquote') }" title="引用" @click="editor.chain().focus().toggleBlockquote().run()">引用</button>
       <button :class="{ on: editor.isActive('codeBlock') }" title="代码块" @click="editor.chain().focus().toggleCodeBlock().run()">代码块</button>
-      <button title="分割线" @click="editor.chain().focus().setHorizontalRule().run()">分割线</button>
-      <button title="插入 3×3 表格" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">表格</button>
       <span class="sep" />
-      <button title="插入图片（也可粘贴或拖入）" @click="imageInput?.click()">图片</button>
       <button :disabled="!selectedImage" title="裁剪选中的图片（先点击选中图片）" @click="openCropDialog">裁剪</button>
-      <button title="插入音频" @click="audioInput?.click()">音频</button>
-      <button title="插入视频" @click="videoInput?.click()">视频</button>
-      <button :class="{ on: editor.isActive('textMask') }" title="给选中文字打码（隐藏显示，点击可查看）" @click="editor.chain().focus().toggleMark('textMask').run()">打码</button>
-      <button title="插入块级涂鸦（内联 SVG）" @click="openSketchDialog">涂鸦</button>
       <button title="查找与替换 (Ctrl+F / Ctrl+H)" @click="openFindPanel()">查找</button>
       <button title="文档资源管理" @click="openResourcePanel()">资源</button>
     </div>
@@ -2062,7 +2377,18 @@ defineExpose({
       </div>
     </div>
 
-    <EditorContent class="editor-content" :editor="editor" />
+    <div ref="editorBodyRef" class="editor-body" :class="{ 'with-line-numbers': lineNumbersOn }">
+      <div v-show="lineNumbersOn" class="line-gutter" aria-hidden="true">
+        <span
+          v-for="line in gutterLines"
+          :key="line.n"
+          class="line-number"
+          :style="{ top: line.top + 'px' }"
+          >{{ line.n }}</span
+        >
+      </div>
+      <EditorContent class="editor-content" :editor="editor" />
+    </div>
 
     <div v-if="sketchOpen" class="modal-mask" @click.self="closeSketchDialog">
       <div class="modal-card">
@@ -2197,7 +2523,7 @@ defineExpose({
     <input ref="videoInput" type="file" accept="video/*" multiple hidden @change="onFilePicked" />
   </div>
       <footer class="status">
-        <span>{{ docStats.chars }} 字 · {{ docStats.paragraphs }} 段</span>
+        <span>{{ docStats.chars }} 字 · {{ lineCount }} 行</span>
         <span v-if="docStats.selectedChars > 0"> · 选中 {{ docStats.selectedChars }} 字</span>
         <span v-if="pasteNotice" class="paste-notice"> · {{ pasteNotice }}</span>
       </footer>

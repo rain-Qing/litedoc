@@ -98,9 +98,22 @@ const menus = computed<{ name: string; items: MenuItem[] }[]>(() => {
       ],
     },
     {
+      name: '插入',
+      items: [
+        { label: '图片…', action: () => ed()?.menuInsertImage() },
+        { label: '音频…', action: () => ed()?.menuInsertAudio() },
+        { label: '视频…', action: () => ed()?.menuInsertVideo() },
+        { sep: true },
+        { label: '表格', action: () => ed()?.menuInsertTable() },
+        { label: '分割线', action: () => ed()?.menuInsertRule() },
+        { label: '涂鸦…', action: () => ed()?.menuOpenSketch() },
+      ],
+    },
+    {
       name: '视图',
       items: [
         { label: '大纲目录', checked: () => !!ed()?.outlineOpen, action: () => ed()?.toggleOutline() },
+        { label: '行号', checked: () => !!ed()?.lineNumbersOn, action: () => ed()?.toggleLineNumbers() },
         { sep: true },
         { label: '深色模式', checked: () => theme.value === 'dark', action: onToggleTheme },
       ],
